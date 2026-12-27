@@ -605,7 +605,7 @@ int main() {
 
 ### BufferedWriter
 
-Public base for a binary sink. Leaves implement `OriginOpen`, `OriginClose`, `OriginPush`, `OriginFlush`, `OriginTruncate`. Writes are lazy up to `MaxMemory`. Public `Flush` and the Flush inside `Close` count toward `MeanRate`. Internal drains do not.
+Public base for a binary sink. Leaves implement `OriginOpen`, `OriginClose`, `OriginPush`, `OriginFlush`, `OriginTruncate`. Writes are lazy up to `MaxMemory`. The origin is not touched on every write. When a write no longer fits, the oldest dirty pages are flushed in one burst down to half the budget, then the disk can sit idle until the budget fills again. If `WriteChunk` and `BackPressure` are both set, that many bytes behind `Tell` and behind the high-water stay dirty across the burst, so a backward seek inside the configured pressure still hits memory. Public `Flush` and the Flush inside `Close` count toward `MeanRate`. Internal drains do not.
 
 `Seek` is logical. Materializing a page (eviction, flush or close) moves the origin. Nearby corrections and far-future islands are supported while memory allows. Eviction prefers the oldest dirty page behind the origin cursor.
 

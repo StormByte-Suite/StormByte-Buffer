@@ -504,12 +504,25 @@ namespace StormByte {
 						StormByte::Buffer::IO::Result StorePages(std::span<const std::byte> src);
 
 						/**
-						 * @brief Materialise pages until PageDirty <= MaxMemory.
+						 * @brief First offset that pressure must keep.
+						 * @return Start of the lookback. Pages ending at or before it may be flushed.
+						 *
+						 * With both ring knobs set, the lookback is @c BackPressure * @c WriteChunk
+						 * behind @c Tell and behind @c HighWater. Otherwise it is @c HighWater.
+						 * Caller holds @c m_mutex.
+						 */
+						StormByte::ByteSize RetentionStart() const noexcept;
+
+						/**
+						 * @brief Materialise old pages until the budget has slack.
+						 * @param lock Coordinator lock held by the caller. Released during origin I/O.
 						 * @return Ok, Error or Failed.
 						 *
-						 * Internal. Does not count toward MeanRate.
+						 * Drains a contiguous old run down to half of @c MaxMemory.
+						 * Pages inside the lookback stay resident unless the budget
+						 * is still full. Internal. Does not count toward MeanRate.
 						 */
-						StormByte::Buffer::IO::Result CollectGarbage();
+						StormByte::Buffer::IO::Result CollectGarbage(StormByte::Safe::UniqueLock& lock);
 
 						/**
 						 * @brief Materialise every page in offset order.

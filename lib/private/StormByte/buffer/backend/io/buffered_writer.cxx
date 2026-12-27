@@ -492,29 +492,45 @@ Result BufferedWriter::MaterializeFrom(StormByte::Safe::UniqueLock& lock,
 	return { Status::Ok, n };
 }
 
-Result BufferedWriter::CollectGarbage() {
-	StormByte::Safe::UniqueLock lock(m_mutex);
-	while (PageDirty() > m_max_memory) {
-		if (m_pages.empty())
-			break;
+StormByte::ByteSize BufferedWriter::RetentionStart() const noexcept {
+	if (!BufferedMode())
+		return m_high_water;
+	auto protect = PendingCap();
+	if (protect > m_max_memory)
+		protect = m_max_memory;
+	const auto from_tell = m_tell > protect ? m_tell - protect : StormByte::ByteSize{0};
+	const auto from_water = m_high_water > protect ? m_high_water - protect : StormByte::ByteSize{0};
+	return from_tell < from_water ? from_tell : from_water;
+}
 
+Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock) {
+	if (m_max_memory == StormByte::ByteSize{0})
+		return { Status::Ok, 0 };
+	const StormByte::ByteSize low{static_cast<std::size_t>(m_max_memory) / 2};
+	while (PageDirty() > low && !m_pages.empty()) {
+		const StormByte::ByteSize keep = RetentionStart();
 		auto victim = m_pages.end();
 		for (auto it = m_pages.begin(); it != m_pages.end(); ++it) {
 			const StormByte::ByteSize end = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
-			if (end <= m_high_water) {
+			if (end <= keep) {
 				victim = it;
 				break;
 			}
 		}
-		if (victim == m_pages.end())
-			victim = std::prev(m_pages.end());
-
+		const bool hard = victim == m_pages.end();
+		if (hard) {
+			if (PageDirty() < m_max_memory)
+				break;
+			victim = m_pages.begin();
+		}
 		++m_evicted;
 		if (StormByte::Buffer::IO::WriteTelemetry* io = IoTelemetry())
 			StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_evicted, m_evicted);
 		const Result evicted = MaterializeFrom(lock, victim);
 		if (evicted.status != Status::Ok)
 			return evicted;
+		if (hard && PageDirty() < m_max_memory)
+			break;
 	}
 	return { Status::Ok, 0 };
 }
@@ -763,9 +779,8 @@ Result BufferedWriter::WriteSpan(const std::span<const std::byte> src) {
 					room = room + (end - m_tell);
 			}
 			if (room == StormByte::ByteSize{0}) {
-				++m_evicted;
 				NoteWait(std::chrono::steady_clock::now() - started);
-				const Result drained = MaterializeFrom(lock, m_pages.begin());
+				const Result drained = CollectGarbage(lock);
 				if (drained.status != Status::Ok)
 					return {drained.status, StormByte::ByteSize{done}};
 				continue;

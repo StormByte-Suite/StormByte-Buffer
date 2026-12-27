@@ -32,6 +32,13 @@ If you landed here from a release link and have not read the tree:
   `Seek`, `Open` and reconfiguration restore the floor. `ReadAhead` of zero
   still disables prefetch. Trimming bytes already passed by `Tell` no longer
   copies the live span. Lookback within `MaxMemory` is unchanged.
+- `BufferedWriter` still keeps writes in dirty pages until they no longer
+  fit in `MaxMemory`. Pressure then flushes the oldest pages in one burst
+  down to half the budget, instead of trickling one page per write. When
+  `WriteChunk` and `BackPressure` are both set, that lookback behind `Tell`
+  and behind the high-water stays resident through the burst, so a backward
+  seek inside the configured pressure still hits the map. It is flushed only
+  if the budget is still full, and only far enough to accept the next write.
 
 ## [4.0.0] - 2026-11-10
 

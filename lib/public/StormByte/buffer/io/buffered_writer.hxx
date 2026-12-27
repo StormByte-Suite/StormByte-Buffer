@@ -149,10 +149,15 @@ namespace StormByte {
 			 * correction near the write high-water and a seek back to
 			 * that front.
 			 *
-			 * GC evicts the farthest past first, in a contiguous run,
-			 * so one @ref OriginSeek covers a cheap sequential push.
-			 * Future islands are evicted only when no evictable past
-			 * remains.
+			 * GC runs only when a write no longer fits. It then flushes a
+			 * contiguous run of the oldest pages down to half of
+			 * @ref MaxMemory, so the origin sees a burst and can go idle
+			 * again. When @ref WriteChunk and @ref BackPressure are both
+			 * set, pages inside that many bytes behind @ref Tell and behind
+			 * the high-water stay resident through the burst. They are
+			 * flushed only if the budget is still full, and only far enough
+			 * to accept the next write. A backward seek inside that
+			 * distance therefore still hits the map.
 			 *
 			 * A durable-progress ratio is
 			 * @c Materialized / HighWater when @c HighWater > 0.
