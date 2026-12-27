@@ -19,7 +19,9 @@ If you landed here from a release link and have not read the tree:
 - License: GNU Lesser General Public License version 3 or later, [LICENSE](https://github.com/StormByte-Suite/StormByte-Buffer/blob/master/LICENSE)
 
 ## [Unreleased]
-[Unreleased]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...HEAD
+[Unreleased]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.1...HEAD
+
+## [4.0.1] - 2026-12-27
 
 ### Changed
 
@@ -39,6 +41,8 @@ If you landed here from a release link and have not read the tree:
   and behind the high-water stays resident through the burst, so a backward
   seek inside the configured pressure still hits the map. It is flushed only
   if the budget is still full, and only far enough to accept the next write.
+
+[4.0.1]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...4.0.1
 
 ## [4.0.0] - 2026-11-10
 
