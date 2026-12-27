@@ -80,8 +80,7 @@ namespace {
 		return tell - end;
 	}
 
-	constexpr StormByte::ByteSize LargeRead{256 * 1024};
-	constexpr std::size_t SmallStreak = 3;
+	constexpr std::size_t FullStreak = 3;
 
 	bool OffsetFits(const StormByte::ByteSize value) noexcept {
 		return value <= StormByte::ByteSize{static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())};
@@ -430,26 +429,28 @@ void BufferedReader::NoteResident() const noexcept {
 }
 
 void BufferedReader::ResetAhead() const noexcept {
-	m_small_streak = 0;
+	m_full_streak = 0;
 	if (m_read_ahead == StormByte::ByteSize{0} || m_max_memory == StormByte::ByteSize{0})
 		m_grown_ahead = StormByte::ByteSize{0};
 	else
 		m_grown_ahead = m_read_ahead < m_max_memory ? m_read_ahead : m_max_memory;
 }
 
-void BufferedReader::NoteDemand(const StormByte::ByteSize n) const noexcept {
+void BufferedReader::NoteSlack(const StormByte::ByteSize covered, const StormByte::ByteSize n) const noexcept {
 	if (n == StormByte::ByteSize{0} || m_read_ahead == StormByte::ByteSize{0} || m_max_memory == StormByte::ByteSize{0})
 		return;
 	const StormByte::ByteSize floor = m_read_ahead < m_max_memory ? m_read_ahead : m_max_memory;
-	if (n >= LargeRead) {
-		m_small_streak = 0;
+	if (m_grown_ahead < floor)
+		m_grown_ahead = floor;
+	if (covered < n) {
+		m_full_streak = 0;
 		m_grown_ahead = floor;
 		return;
 	}
-	if (m_grown_ahead < floor)
-		m_grown_ahead = floor;
-	++m_small_streak;
-	if (m_small_streak < SmallStreak)
+	if (covered < m_grown_ahead)
+		return;
+	++m_full_streak;
+	if (m_full_streak < FullStreak)
 		return;
 	const StormByte::ByteSize doubled = m_grown_ahead + m_grown_ahead;
 	StormByte::ByteSize next = doubled < m_grown_ahead ? m_max_memory : doubled;
@@ -466,12 +467,15 @@ StormByte::ByteSize BufferedReader::CoverageGoal(const StormByte::ByteSize n) co
 	StormByte::ByteSize floor = m_read_ahead;
 	if (floor > m_max_memory)
 		floor = m_max_memory;
-	if (n >= LargeRead) {
-		if (floor > StormByte::ByteSize{0} && n <= m_max_memory - floor)
-			return n + floor;
-		return n > m_max_memory ? n : m_max_memory;
-	}
 	StormByte::ByteSize goal = m_grown_ahead > n ? m_grown_ahead : n;
+	if (n >= m_grown_ahead && floor > StormByte::ByteSize{0}) {
+		if (n <= m_max_memory - floor)
+			goal = n + floor;
+		else if (n <= m_max_memory)
+			goal = m_max_memory;
+		else
+			goal = n;
+	}
 	if (goal > m_max_memory && n <= m_max_memory)
 		goal = m_max_memory;
 	return goal;
@@ -1073,6 +1077,8 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 		StormByte::Safe::UniqueLock lock(m_mutex);
 		if (!m_open)
 			return { Status::Failed, 0 };
+		if (consume)
+			NoteSlack(CoverageFrom(m_tell), n);
 		if (CoverageFrom(m_tell) < n && !m_origin_exhausted && !m_failed && !m_hold_prefetch) {
 			m_prefetch_target = CoverageGoal(n);
 			m_prefetch_run = true;
@@ -1104,6 +1110,12 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 					return { Status::TryAgain, 0 };
 				}
 			}
+		}
+		else if (consume && !m_hold_prefetch && m_grown_ahead > StormByte::ByteSize{0}) {
+			m_prefetch_target = m_grown_ahead;
+			m_prefetch_run = true;
+			m_cancel_prefetch.store(false);
+			m_cv.notify_all();
 		}
 	}
 
@@ -1206,7 +1218,6 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 			if (DeviceSynced())
 				m_hold_prefetch = false;
 			CollectGarbage();
-			NoteDemand(n >= LargeRead ? n : take);
 			m_prefetch_target = m_grown_ahead;
 			m_delivered = m_delivered + take;
 			m_hit_ahead = m_hit_ahead + hit_ahead;

@@ -23,14 +23,15 @@ If you landed here from a release link and have not read the tree:
 
 ### Changed
 
-- `BufferedReader` prefetch now grows toward `MaxMemory` on small sequential
-  reads (under 256 KiB, after a few with no `Seek`). A larger read does not
-  grow the window: the worker stays one configured `ReadAhead` past that
-  request, then returns to the floor, so the next call can hit the cache
-  without filling it. `Seek`, `Open` and reconfiguration restore the floor.
-  `ReadAhead` of zero still disables prefetch. Trimming bytes already passed
-  by `Tell` no longer copies the live span. Lookback within `MaxMemory` is
-  unchanged.
+- `BufferedReader` prefetch starts at the configured `ReadAhead` and doubles
+  toward `MaxMemory` only while the consumer lags the origin: several reads
+  in a row must find that window already full. A read that arrives with a
+  hole drops the window back to the floor, so a consumer as fast as the
+  origin does not fill the cache. A request larger than the live window
+  stays one floor past itself and does not raise the steady target.
+  `Seek`, `Open` and reconfiguration restore the floor. `ReadAhead` of zero
+  still disables prefetch. Trimming bytes already passed by `Tell` no longer
+  copies the live span. Lookback within `MaxMemory` is unchanged.
 
 ## [4.0.0] - 2026-11-10
 

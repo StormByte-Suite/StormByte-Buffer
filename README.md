@@ -567,7 +567,7 @@ Exceptions from `OriginOpen`, `OriginClose`, `OriginPull` and `OriginSeek` are c
 
 `Available()` is cached bytes at `Tell`. It does not call the origin.
 
-Prefetch pulls at most `ReadChunk` (64 KiB when omitted) per origin call, clamped to the live window and to `MaxMemory`. `ReadAhead` of zero disables it. Otherwise that value is the floor. After a few sequential reads smaller than 256 KiB, and with no `Seek` in between, the live window doubles up to `MaxMemory`, so the origin fills the cache ahead of the caller. A larger read does not grow the window: the worker stays one configured `ReadAhead` past that request, then drops back to the floor. `Seek` restores the floor. Consumed bytes still remain until `MaxMemory`; trimming the prefix already passed by `Tell` does not copy the live span. Garbage collection still evicts farthest from `Tell`.
+Prefetch pulls at most `ReadChunk` (64 KiB when omitted) per origin call, clamped to the live window and to `MaxMemory`. `ReadAhead` of zero disables it. Otherwise that value is the floor where the window starts. It doubles toward `MaxMemory` only while the consumer lags the origin: several reads in a row must find the window already full. A read that arrives with a hole drops back to the floor, so a consumer as fast as the disk does not fill the cache. A request larger than the live window stays one floor past itself and does not raise the steady target. `Seek`, `Open` and reconfiguration restore the floor. Consumed bytes still remain until `MaxMemory`; trimming the prefix already passed by `Tell` does not copy the live span. Garbage collection still evicts farthest from `Tell`.
 
 `Seek` is logical. A cache hit does not move the device. `Tell` never lies.
 

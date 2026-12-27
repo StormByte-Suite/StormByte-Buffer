@@ -542,20 +542,25 @@ namespace StormByte {
 						/**
 						 * @brief Restore the configured lookahead. Caller holds @c m_mutex.
 						 *
-						 * Drops the window grown by small sequential reads.
+						 * Drops the window grown while the consumer lagged the origin.
 						 */
 						void ResetAhead() const noexcept;
 
 						/**
-						 * @brief Grow or shrink the live window from a consumed read. Caller holds @c m_mutex.
-						 * @param n Bytes just consumed. Zero is ignored.
+						 * @brief Grow or drop the live window from the coverage seen before this read.
+						 * @param covered Bytes already cached at @c Tell.
+						 * @param n Bytes the caller asked for.
+						 *
+						 * A full window, several times in a row, doubles toward @c MaxMemory.
+						 * A read that arrives with a hole returns the window to the configured floor.
+						 * Caller holds @c m_mutex. Must run before this read fills the hole.
 						 */
-						void NoteDemand(StormByte::ByteSize n) const noexcept;
+						void NoteSlack(StormByte::ByteSize covered, StormByte::ByteSize n) const noexcept;
 
 						/**
 						 * @brief Coverage the worker should reach for this request. Caller holds @c m_mutex.
 						 * @param n Bytes the caller asked for.
-						 * @return Bytes from @c Tell. A large request stays one configured @c ReadAhead past itself.
+						 * @return Bytes from @c Tell. A request larger than the live window stays one floor past itself.
 						 */
 						StormByte::ByteSize CoverageGoal(StormByte::ByteSize n) const noexcept;
 
@@ -589,7 +594,7 @@ namespace StormByte {
 						mutable StormByte::ByteSize m_replay_start {0};	///< Origin offset of retained bytes.
 						StormByte::ByteSize m_read_ahead {0};										///< Configured prefetch length. Zero disables it.
 						mutable StormByte::ByteSize m_grown_ahead {0};									///< Live coverage target. Grows on small sequential reads.
-						mutable std::size_t m_small_streak {0};										///< Consecutive small consuming reads since the last Seek.
+						mutable std::size_t m_full_streak {0};										///< Consecutive reads that found the live window already full.
 						StormByte::ByteSize m_max_memory {0};										///< Approximate cache cap.
 						std::chrono::milliseconds m_max_wait {0};									///< Read wait cap. Zero waits forever.
 						StormByte::Buffer::IO::State m_state {StormByte::Buffer::IO::State::Unavailable};	///< Session state.
