@@ -540,6 +540,26 @@ namespace StormByte {
 						void NoteResident() const noexcept;
 
 						/**
+						 * @brief Restore the configured lookahead. Caller holds @c m_mutex.
+						 *
+						 * Drops the window grown by small sequential reads.
+						 */
+						void ResetAhead() const noexcept;
+
+						/**
+						 * @brief Grow or shrink the live window from a consumed read. Caller holds @c m_mutex.
+						 * @param n Bytes just consumed. Zero is ignored.
+						 */
+						void NoteDemand(StormByte::ByteSize n) const noexcept;
+
+						/**
+						 * @brief Coverage the worker should reach for this request. Caller holds @c m_mutex.
+						 * @param n Bytes the caller asked for.
+						 * @return Bytes from @c Tell. A large request stays one configured @c ReadAhead past itself.
+						 */
+						StormByte::ByteSize CoverageGoal(StormByte::ByteSize n) const noexcept;
+
+						/**
 						 * @brief Tell equals a known device cursor. Caller holds @c m_mutex.
 						 * @return @c true if a pull at Tell needs no OriginSeek.
 						 */
@@ -567,7 +587,9 @@ namespace StormByte {
 						mutable StormByte::Buffer::IO::TransferSnapshot m_transfers;	///< Real origin calls and effective capacities.
 						mutable FIFO m_replay;	///< Retained sequential bytes outside page accounting.
 						mutable StormByte::ByteSize m_replay_start {0};	///< Origin offset of retained bytes.
-						StormByte::ByteSize m_read_ahead {0};										///< Prefetch target length.
+						StormByte::ByteSize m_read_ahead {0};										///< Configured prefetch length. Zero disables it.
+						mutable StormByte::ByteSize m_grown_ahead {0};									///< Live coverage target. Grows on small sequential reads.
+						mutable std::size_t m_small_streak {0};										///< Consecutive small consuming reads since the last Seek.
 						StormByte::ByteSize m_max_memory {0};										///< Approximate cache cap.
 						std::chrono::milliseconds m_max_wait {0};									///< Read wait cap. Zero waits forever.
 						StormByte::Buffer::IO::State m_state {StormByte::Buffer::IO::State::Unavailable};	///< Session state.

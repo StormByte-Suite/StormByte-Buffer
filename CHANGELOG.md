@@ -21,6 +21,17 @@ If you landed here from a release link and have not read the tree:
 ## [Unreleased]
 [Unreleased]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...HEAD
 
+### Changed
+
+- `BufferedReader` prefetch now grows toward `MaxMemory` on small sequential
+  reads (under 256 KiB, after a few with no `Seek`). A larger read does not
+  grow the window: the worker stays one configured `ReadAhead` past that
+  request, then returns to the floor, so the next call can hit the cache
+  without filling it. `Seek`, `Open` and reconfiguration restore the floor.
+  `ReadAhead` of zero still disables prefetch. Trimming bytes already passed
+  by `Tell` no longer copies the live span. Lookback within `MaxMemory` is
+  unchanged.
+
 ## [4.0.0] - 2026-11-10
 
 ### Added

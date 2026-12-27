@@ -80,6 +80,9 @@ namespace {
 		return tell - end;
 	}
 
+	constexpr StormByte::ByteSize LargeRead{256 * 1024};
+	constexpr std::size_t SmallStreak = 3;
+
 	bool OffsetFits(const StormByte::ByteSize value) noexcept {
 		return value <= StormByte::ByteSize{static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())};
 	}
@@ -205,6 +208,7 @@ bool BufferedReader::Open() {
 	m_hold_prefetch = false;
 	DropCache();
 	m_replay = FIFO{};
+	ResetAhead();
 	return m_state == StormByte::Buffer::IO::State::Idle;
 }
 
@@ -351,6 +355,7 @@ Result BufferedReader::Seek(const std::ptrdiff_t offset, const Position mode) co
 	m_seek_had_cache = CoverageFrom(target) > StormByte::ByteSize{0};
 	m_seek_did_origin = false;
 	m_hold_prefetch = !m_origin_valid || target != m_origin_pos;
+	ResetAhead();
 	if (StormByte::Buffer::IO::ReadTelemetry* io = IoTelemetry())
 		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_seek_logical, m_seek_logical);
 	return { Status::Ok, 0 };
@@ -422,6 +427,54 @@ void BufferedReader::NoteResident() const noexcept {
 		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_cap, m_max_memory);
 		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_saturated, m_saturated);
 	}
+}
+
+void BufferedReader::ResetAhead() const noexcept {
+	m_small_streak = 0;
+	if (m_read_ahead == StormByte::ByteSize{0} || m_max_memory == StormByte::ByteSize{0})
+		m_grown_ahead = StormByte::ByteSize{0};
+	else
+		m_grown_ahead = m_read_ahead < m_max_memory ? m_read_ahead : m_max_memory;
+}
+
+void BufferedReader::NoteDemand(const StormByte::ByteSize n) const noexcept {
+	if (n == StormByte::ByteSize{0} || m_read_ahead == StormByte::ByteSize{0} || m_max_memory == StormByte::ByteSize{0})
+		return;
+	const StormByte::ByteSize floor = m_read_ahead < m_max_memory ? m_read_ahead : m_max_memory;
+	if (n >= LargeRead) {
+		m_small_streak = 0;
+		m_grown_ahead = floor;
+		return;
+	}
+	if (m_grown_ahead < floor)
+		m_grown_ahead = floor;
+	++m_small_streak;
+	if (m_small_streak < SmallStreak)
+		return;
+	const StormByte::ByteSize doubled = m_grown_ahead + m_grown_ahead;
+	StormByte::ByteSize next = doubled < m_grown_ahead ? m_max_memory : doubled;
+	if (next < floor)
+		next = floor;
+	if (next > m_max_memory)
+		next = m_max_memory;
+	m_grown_ahead = next;
+}
+
+StormByte::ByteSize BufferedReader::CoverageGoal(const StormByte::ByteSize n) const noexcept {
+	if (m_max_memory == StormByte::ByteSize{0})
+		return n;
+	StormByte::ByteSize floor = m_read_ahead;
+	if (floor > m_max_memory)
+		floor = m_max_memory;
+	if (n >= LargeRead) {
+		if (floor > StormByte::ByteSize{0} && n <= m_max_memory - floor)
+			return n + floor;
+		return n > m_max_memory ? n : m_max_memory;
+	}
+	StormByte::ByteSize goal = m_grown_ahead > n ? m_grown_ahead : n;
+	if (goal > m_max_memory && n <= m_max_memory)
+		goal = m_max_memory;
+	return goal;
 }
 
 bool BufferedReader::DeviceSynced() const noexcept {
@@ -516,6 +569,7 @@ Result BufferedReader::Configure(StormByte::Buffer::IO::ReaderConfiguration conf
 	m_read_ahead = configuration.ReadAhead;
 	m_max_memory = configuration.MaxMemory;
 	m_max_wait = std::chrono::milliseconds{configuration.MaxWaitMilliseconds};
+	ResetAhead();
 	CollectGarbage();
 	NoteResident();
 	return {Status::Ok, 0};
@@ -556,11 +610,11 @@ void BufferedReader::RequestPrefetch() const {
 		return;
 	if (!m_open || m_failed || m_state != StormByte::Buffer::IO::State::Idle || m_origin_exhausted)
 		return;
-	if (m_read_ahead == StormByte::ByteSize{0} || m_max_memory == StormByte::ByteSize{0})
+	if (m_grown_ahead == StormByte::ByteSize{0} || m_max_memory == StormByte::ByteSize{0})
 		return;
-	if (CoverageFrom(m_tell) >= m_read_ahead)
+	if (CoverageFrom(m_tell) >= m_grown_ahead)
 		return;
-	m_prefetch_target = m_read_ahead;
+	m_prefetch_target = m_grown_ahead;
 	m_prefetch_run = true;
 	m_cancel_prefetch.store(false);
 	m_cv.notify_all();
@@ -587,7 +641,6 @@ void BufferedReader::Worker() {
 			return;
 		}
 
-		const StormByte::ByteSize target = m_prefetch_target;
 		lock.unlock();
 
 		while (!m_stop.load() && !m_cancel_prefetch.load()) {
@@ -600,10 +653,12 @@ void BufferedReader::Worker() {
 				if (!m_open || m_origin_exhausted || m_state != StormByte::Buffer::IO::State::Idle)
 					break;
 				const StormByte::ByteSize covered = CoverageFrom(m_tell);
-				if (covered >= target)
+				// Re-read: Tell moves while this pull is in flight.
+				const StormByte::ByteSize goal = m_prefetch_target;
+				if (covered >= goal)
 					break;
 				pull_at = m_tell + covered;
-				need = target - covered;
+				need = goal - covered;
 				if (need > m_read_chunk)
 					need = m_read_chunk;
 				if (m_max_memory > StormByte::ByteSize{0}) {
@@ -834,10 +889,16 @@ void BufferedReader::CollectGarbage() const {
 		StormByte::ByteSize keep_to = keep_from + budget;
 		if (keep_to > end)
 			keep_to = end;
-		if (keep_from > start)
-			EraseRange(start, keep_from);
-		if (keep_to < end)
-			EraseRange(keep_to, end);
+		if (keep_from > start || keep_to < end) {
+			FIFO kept = std::move(it->second);
+			m_spans.erase(it);
+			if (keep_from > start)
+				TrimFront(kept, keep_from - start);
+			if (kept.Available() > StormByte::ByteSize{0})
+				m_spans.emplace(keep_from, std::move(kept));
+			if (keep_to < end)
+				EraseRange(keep_to, end);
+		}
 		++m_evicted;
 		break;
 	}
@@ -1013,7 +1074,7 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 		if (!m_open)
 			return { Status::Failed, 0 };
 		if (CoverageFrom(m_tell) < n && !m_origin_exhausted && !m_failed && !m_hold_prefetch) {
-			m_prefetch_target = m_read_ahead > n ? m_read_ahead : n;
+			m_prefetch_target = CoverageGoal(n);
 			m_prefetch_run = true;
 			m_cancel_prefetch.store(false);
 			m_cv.notify_all();
@@ -1145,6 +1206,8 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 			if (DeviceSynced())
 				m_hold_prefetch = false;
 			CollectGarbage();
+			NoteDemand(n >= LargeRead ? n : take);
+			m_prefetch_target = m_grown_ahead;
 			m_delivered = m_delivered + take;
 			m_hit_ahead = m_hit_ahead + hit_ahead;
 			m_hit_back = m_hit_back + hit_back;

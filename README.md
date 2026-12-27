@@ -567,9 +567,9 @@ Exceptions from `OriginOpen`, `OriginClose`, `OriginPull` and `OriginSeek` are c
 
 `Available()` is cached bytes at `Tell`. It does not call the origin.
 
-Prefetch pulls at most 64 KiB per origin call, further clamped to the requested read-ahead and memory budget. Small budgets are not rounded up. This amortizes sequential I/O and worker notifications without letting a large prefetch request delay cancellation for a full read-ahead window.
+Prefetch pulls at most `ReadChunk` (64 KiB when omitted) per origin call, clamped to the live window and to `MaxMemory`. `ReadAhead` of zero disables it. Otherwise that value is the floor. After a few sequential reads smaller than 256 KiB, and with no `Seek` in between, the live window doubles up to `MaxMemory`, so the origin fills the cache ahead of the caller. A larger read does not grow the window: the worker stays one configured `ReadAhead` past that request, then drops back to the floor. `Seek` restores the floor. Consumed bytes still remain until `MaxMemory`; trimming the prefix already passed by `Tell` does not copy the live span. Garbage collection still evicts farthest from `Tell`.
 
-`Seek` is logical. A cache hit does not move the device. `Tell` never lies. Consumed bytes remain in RAM up to `MaxMemory`. Garbage collection evicts farthest from `Tell`.
+`Seek` is logical. A cache hit does not move the device. `Tell` never lies.
 
 ### BufferedLocationReader
 

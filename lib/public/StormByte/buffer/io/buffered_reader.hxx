@@ -186,9 +186,15 @@ namespace StormByte {
 			 * Seek may block on prefetch cancellation.
 			 *
 			 * @par ReadAhead
-			 * Applied after the synchronous request, and only while
-			 * prefetch is not held by a fake seek. Prefetch uses
-			 * @ref OriginPull. Leaves must not buffer inside the hook.
+			 * Zero disables prefetch. Otherwise it is the floor, and the
+			 * extra kept past a large read. Small sequential reads (under
+			 * 256 KiB, with no @ref Seek in between) grow the live window
+			 * from that floor up to @ref MaxMemory, so the origin runs
+			 * ahead of the caller. A large read does not grow it: the
+			 * worker stays @c ReadAhead bytes past that request, enough
+			 * for the next call, and the grown window is dropped.
+			 * @ref Seek restores the floor. Prefetch uses @ref OriginPull.
+			 * Leaves must not buffer inside the hook.
 			 *
 			 * @par Policy setters
 			 * @ref ReadAhead, @ref MaxMemory and @ref MaxWait take effect
