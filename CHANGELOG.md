@@ -55,6 +55,9 @@ If you landed here from a release link and have not read the tree:
   flush nor `Flush` moves `Tell`. A regression test seeks, overlaps
   islands and reads the origin back bit for bit. Write telemetry
   `Budget` reports the page-cache `MaxMemory` (`Cap` stays the ring).
+  A read that missed the cache no longer pulls that range again when
+  prefetch commits it while the read is waiting, so origin counters stay
+  stable.
 
 [4.0.1]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...4.0.1
 

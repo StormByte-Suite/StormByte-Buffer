@@ -459,7 +459,7 @@ int test_hex_seek_saved_partial_disjoint_spans() {
 	if (SeekExpectTell(in, 1024) != 0)
 		return 1;
 	DumpTelemetry("partial-island-before-overread", in);
-	if (ReadExpect(in, 1024, 32 * 1024) != 0)
+	if (ReadExpect(in, 1024, 256 * 1024) != 0)
 		return 1;
 	DumpTelemetry("partial-island-after-overread", in);
 	ASSERT_EQUAL(ToString(Status::Ok),
@@ -1388,7 +1388,7 @@ int test_telemetry_saved_partial_disjoint() {
 		return 1;
 	if (SeekExpectTell(in, 1024) != 0)
 		return 1;
-	if (ReadExpect(in, 1024, 32 * 1024) != 0)
+	if (ReadExpect(in, 1024, 256 * 1024) != 0)
 		return 1;
 	ASSERT_EQUAL(ToString(Status::Ok),
 		ToString(in.Seek(0, Position::Absolute).status));

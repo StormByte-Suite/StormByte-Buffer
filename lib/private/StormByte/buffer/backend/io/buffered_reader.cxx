@@ -1170,6 +1170,13 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 		}
 
 		FlushPrefetch();
+		{
+			// The worker may have committed this offset while FlushPrefetch waited.
+			// Pulling it again would count the same origin bytes twice.
+			StormByte::Safe::UniqueLock lock(m_mutex);
+			if (CoverageFrom(pos) > StormByte::ByteSize{0})
+				continue;
+		}
 		FIFO piece;
 		const Result pulled = PullAt(pos, n - have, piece);
 		if (pulled.status == Status::Failed || pulled.status == Status::Error) {
