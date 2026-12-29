@@ -58,6 +58,12 @@ If you landed here from a release link and have not read the tree:
   A read that missed the cache no longer pulls that range again when
   prefetch commits it while the read is waiting, so origin counters stay
   stable.
+- `BufferedReader` no longer discards the span that ends exactly at `Tell`
+  when the cache is over `MaxMemory`. That page is the lookback window: the
+  bytes nearest the cursor stay (the tail behind `Tell` when the cursor sits
+  on its last byte). A capped sequential read to EOF still serves a short
+  seek back from RAM. On Windows, `tellg` after a read that lands on EOF is
+  retried once so the prefetcher does not treat that end as a live range.
 
 [4.0.1]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...4.0.1
 

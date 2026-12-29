@@ -173,7 +173,14 @@ Result BufferedFileReader::OriginPull(const StormByte::ByteSize n, FIFO& dest) {
 
 	bool ended = (got < n) || m_file.eof();
 	if (!ended && m_size.has_value()) {
-		const auto pos = m_file.tellg();
+		auto pos = m_file.tellg();
+		// MSVC sets the eof state while satisfying a read that lands on the
+		// last byte, and tellg then fails. Clear and ask again so the worker
+		// stops instead of pulling a range the cache already holds.
+		if (pos == std::streampos(-1)) {
+			m_file.clear();
+			pos = m_file.tellg();
+		}
 		if (pos != std::streampos(-1)
 				&& StormByte::ByteSize{static_cast<std::size_t>(pos)} >= static_cast<StormByte::ByteSize>(*m_size))
 			ended = true;

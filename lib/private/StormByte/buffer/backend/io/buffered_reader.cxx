@@ -874,6 +874,15 @@ void BufferedReader::CollectGarbage() const {
 
 		auto it = FindSpan(m_tell);
 		if (it == m_spans.end()) {
+			// Half-open spans: Tell on the last byte is not "inside", but that
+			// page is the lookback window. Windows hits this when the prefetcher
+			// commits the final pull after the cursor has already reached EOF.
+			for (auto candidate = m_spans.begin(); candidate != m_spans.end(); ++candidate) {
+				if (SpanEnd(candidate->first, candidate->second) == m_tell)
+					it = candidate;
+			}
+		}
+		if (it == m_spans.end()) {
 			m_spans.erase(std::prev(m_spans.end()));
 			++m_evicted;
 			continue;
@@ -889,10 +898,16 @@ void BufferedReader::CollectGarbage() const {
 			break;
 		}
 
-		const StormByte::ByteSize keep_from = m_tell < start ? start : m_tell;
-		StormByte::ByteSize keep_to = keep_from + budget;
+		const StormByte::ByteSize near = m_tell < start ? start : (m_tell > end ? end : m_tell);
+		StormByte::ByteSize keep_to = near + budget;
 		if (keep_to > end)
 			keep_to = end;
+		StormByte::ByteSize keep_from = start;
+		if (keep_to > budget) {
+			const StormByte::ByteSize back = keep_to - budget;
+			if (back > start)
+				keep_from = back;
+		}
 		if (keep_from > start || keep_to < end) {
 			FIFO kept = std::move(it->second);
 			m_spans.erase(it);

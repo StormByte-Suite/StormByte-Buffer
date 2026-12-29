@@ -494,8 +494,10 @@ namespace StormByte {
 						/**
 						 * @brief Evict spans farthest from @ref Tell until @ref MaxMemory.
 						 *
-						 * @c 0 drops the whole map. A span that contains @ref Tell
-						 * is trimmed last, keeping bytes nearest the cursor.
+						 * @c 0 drops the whole map. A span that contains @ref Tell,
+						 * or that ends exactly on it, is trimmed last. The bytes kept
+						 * are those nearest the cursor, so a cursor sitting on the
+						 * last byte retains the tail instead of dropping it.
 						 */
 						void CollectGarbage() const;
 
