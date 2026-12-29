@@ -441,6 +441,66 @@ int test_islands_keep_their_offsets() {
 	RETURN_TEST(0);
 }
 
+int test_seek_islands_match_bit_for_bit() {
+	Writer writer({MaxMemory(24)});
+	ASSERT_TRUE(writer.Open());
+	std::vector<std::byte> expect;
+	const auto paint = [](std::size_t count, unsigned salt) {
+		std::vector<std::byte> bytes(count);
+		for (std::size_t i = 0; i < count; ++i)
+			bytes[i] = static_cast<std::byte>((i * 17u + salt * 31u) % 251u);
+		return bytes;
+	};
+	const auto put = [&](std::size_t at, std::size_t count, unsigned salt) {
+		const auto bytes = paint(count, salt);
+		if (writer.Seek(static_cast<std::ptrdiff_t>(at), Position::Absolute).status != Status::Ok)
+			return false;
+		if (writer.Tell() != ByteSize{at})
+			return false;
+		if (writer.Write(std::span(bytes)).status != Status::Ok)
+			return false;
+		if (writer.Tell() != ByteSize{at + count})
+			return false;
+		if (expect.size() < at + count)
+			expect.resize(at + count, std::byte{0});
+		std::copy(bytes.begin(), bytes.end(), expect.begin() + static_cast<std::ptrdiff_t>(at));
+		return true;
+	};
+
+	// Seek 100, then back to 10: two islands and a gap that must stay zero.
+	ASSERT_TRUE(put(100, 16, 1));
+	ASSERT_EQUAL(static_cast<std::size_t>(0), writer.Transfers().Calls);
+	ASSERT_TRUE(put(10, 20, 2));
+	// Pressure flushed a group, but not the whole cache, and Tell stayed logical.
+	ASSERT_TRUE(writer.Dirty() > ByteSize{0});
+	ASSERT_TRUE(writer.Dirty() <= ByteSize{24});
+	ASSERT_TRUE(writer.Transfers().Bytes > ByteSize{0});
+	ASSERT_EQUAL(ByteSize{30}, writer.Tell());
+
+	// Overlap the tail of the first island and the gap in front of it.
+	ASSERT_TRUE(put(90, 40, 3));
+	ASSERT_EQUAL(ByteSize{130}, writer.Tell());
+	// Cover the start, then a hole, then the far island twice (second overlaps).
+	ASSERT_TRUE(put(0, 12, 4));
+	ASSERT_TRUE(put(200, 9, 5));
+	ASSERT_TRUE(put(14, 8, 6));
+	ASSERT_TRUE(put(1000, 7, 7));
+	ASSERT_TRUE(put(98, 50, 8));
+	ASSERT_TRUE(put(1000, 3, 9));
+	ASSERT_TRUE(put(500, 1, 10));
+	ASSERT_TRUE(put(118, 6, 11));
+	const auto tell = writer.Tell();
+	ASSERT_TRUE(writer.Dirty() > ByteSize{0});
+	ASSERT_EQUAL(Status::Ok, writer.Flush().status);
+	ASSERT_EQUAL(ByteSize{0}, writer.Dirty());
+	ASSERT_EQUAL(tell, writer.Tell());
+	ASSERT_TRUE(writer.Contents() == expect);
+	ASSERT_EQUAL(std::byte{0}, writer.Contents()[31]);
+	ASSERT_EQUAL(std::byte{0}, writer.Contents()[199]);
+	ASSERT_EQUAL(std::byte{0}, writer.Contents()[509]);
+	RETURN_TEST(0);
+}
+
 int test_live_reconfiguration() {
 	const auto data = Pattern(2100);
 	Writer writer({WriteTransfer(23), MaxMemory(128), WriteThreshold(96)});
@@ -689,6 +749,7 @@ int main() {
 	result += test_defaults_and_invalid_values();
 	result += test_grouping_and_pressure();
 	result += test_islands_keep_their_offsets();
+	result += test_seek_islands_match_bit_for_bit();
 	result += test_live_reconfiguration();
 	result += test_nonseekable_peek_and_retry();
 	result += test_overwrite_fragmentation_fifo();

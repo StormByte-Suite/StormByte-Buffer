@@ -50,7 +50,10 @@ If you landed here from a release link and have not read the tree:
   `Close` still materialise every island in offset order. When
   `WriteChunk` and `BackPressure` are both set, that lookback stays
   resident unless the budget is still full. Unlimited `WriteTransfer` is
-  no longer treated as a 64 KiB page or push.
+  no longer treated as a 64 KiB page or push. `Flush` and `Close`
+  still write every island before they return, and neither a pressure
+  flush nor `Flush` moves `Tell`. A regression test seeks, overlaps
+  islands and reads the origin back bit for bit.
 
 [4.0.1]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...4.0.1
 
