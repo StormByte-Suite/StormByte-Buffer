@@ -36,14 +36,15 @@ If you landed here from a release link and have not read the tree:
   copies the live span. Lookback within `MaxMemory` is unchanged.
 - `BufferedWriter` keeps dirty bytes in offset-ordered islands up to
   `MaxMemory`. Contiguous writes grow one page, capped by `WriteTransfer`
-  or, when transfer is unlimited, by one eighth of `MaxMemory` (the whole
-  budget when that eighth is zero). A gap is another island and is never
-  filled. The origin stays idle until a write does not fit. Pressure then
-  blocks the caller, flushes one contiguous group, and accepts the waiting
-  bytes before flushing anything else, so a slow disk is not given the
-  whole cache. The group continues the device cursor when it can;
-  otherwise it is the largest island at or after that cursor, which keeps
-  a small seek island cached while a sequential run is streamed.
+  or, when transfer is unlimited, by one eighth of `MaxMemory` and never
+  more than 32 MiB (the whole budget when that eighth is zero). A gap is
+  another island and is never filled. The origin stays idle until a write
+  does not fit. Pressure then blocks the caller, flushes one contiguous
+  group, and accepts the waiting bytes before flushing anything else, so a
+  slow disk is not given the whole cache. The group continues the device
+  cursor when it can; otherwise it is the largest island at or after that
+  cursor, which keeps a small seek island cached while a sequential run
+  is streamed.
   `WriteThreshold` may release one finished group that does not contain
   the cursor, and does nothing until such a group exists. `Flush` and
   `Close` still materialise every island in offset order. When

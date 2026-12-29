@@ -450,8 +450,8 @@ No device profiles or new detection are involved.
 
 Writer pages accumulate one contiguous island up to `WriteTransfer` when that
 knob is set. Unlimited `WriteTransfer` grows a page to one eighth of
-`MaxMemory` (the whole budget when that eighth is zero), not to 64 KiB and
-not to the entire budget. A gap starts another island and is never filled
+`MaxMemory` but never more than 32 MiB (the whole budget when that
+eighth is zero), not to 64 KiB and not to the entire budget. A gap starts another island and is never filled
 with bytes the caller did not write. Pressure blocks in the **calling
 thread** and flushes one group, then stores the waiting bytes before
 flushing again. The group continues the device cursor when it can;

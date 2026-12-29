@@ -526,6 +526,9 @@ StormByte::ByteSize BufferedWriter::PageCap() const noexcept {
 	if (m_write_transfer > StormByte::ByteSize{0})
 		return std::min(m_max_memory, m_write_transfer);
 	auto group = StormByte::ByteSize{static_cast<std::size_t>(m_max_memory) / 8};
+	constexpr std::size_t ceiling = 32u * 1024u * 1024u;
+	if (static_cast<std::size_t>(group) > ceiling)
+		group = StormByte::ByteSize{ceiling};
 	if (group == StormByte::ByteSize{0})
 		group = m_max_memory;
 	return group;

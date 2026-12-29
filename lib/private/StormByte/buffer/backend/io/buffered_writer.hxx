@@ -518,9 +518,10 @@ namespace StormByte {
 						 * @return Bytes. Caller holds @c m_mutex.
 						 *
 						 * @c WriteTransfer caps a page when it is set. Unlimited transfer
-						 * uses one eighth of @c MaxMemory, or the whole budget when that
-						 * eighth is zero. A large budget is therefore several groups, and
-						 * a pressure flush can release one without copying the rest.
+						 * uses one eighth of @c MaxMemory, at most 32 MiB, or the whole budget
+						 * when that eighth is zero. A large budget is therefore many
+						 * groups, and a pressure flush releases one without copying
+						 * the rest or stalling on the whole cache.
 						 */
 						StormByte::ByteSize PageCap() const noexcept;
 
