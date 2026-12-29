@@ -494,10 +494,11 @@ int test_seek_islands_match_bit_for_bit() {
 	ASSERT_EQUAL(Status::Ok, writer.Flush().status);
 	ASSERT_EQUAL(ByteSize{0}, writer.Dirty());
 	ASSERT_EQUAL(tell, writer.Tell());
-	ASSERT_TRUE(writer.Contents() == expect);
-	ASSERT_EQUAL(std::byte{0}, writer.Contents()[31]);
-	ASSERT_EQUAL(std::byte{0}, writer.Contents()[199]);
-	ASSERT_EQUAL(std::byte{0}, writer.Contents()[509]);
+	const auto contents = writer.Contents();
+	ASSERT_TRUE(contents == expect);
+	ASSERT_EQUAL(std::byte{0}, contents[31]);
+	ASSERT_EQUAL(std::byte{0}, contents[199]);
+	ASSERT_EQUAL(std::byte{0}, contents[509]);
 	RETURN_TEST(0);
 }
 
