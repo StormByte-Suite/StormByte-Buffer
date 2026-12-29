@@ -394,15 +394,23 @@ Result BufferedWriter::StorePages(const std::span<const std::byte> src) {
 	else
 		m_miss = m_miss + n;
 
-	const auto page_limit = std::min(m_max_memory, m_write_transfer > StormByte::ByteSize{0}
-		? m_write_transfer : StormByte::ByteSize{64 * 1024});
+	const auto page_limit = PageCap();
 	std::size_t done = 0;
 	while (done < src.size()) {
 		const auto pos = at + StormByte::ByteSize{done};
 		auto next = m_pages.upper_bound(static_cast<std::size_t>(pos));
+		auto page_it = m_pages.end();
 		if (next != m_pages.begin()) {
 			auto prev = std::prev(next);
-			auto& page = prev->second;
+			const auto size = static_cast<std::size_t>(prev->second.bytes.size());
+			const auto offset = static_cast<std::size_t>(pos - prev->second.offset);
+			if (offset < size || (offset == size && StormByte::ByteSize{size} < page_limit))
+				page_it = prev;
+		}
+		if (page_it == m_pages.end() && next != m_pages.end() && next->second.offset == pos)
+			page_it = next;
+		if (page_it != m_pages.end()) {
+			auto& page = page_it->second;
 			const auto size = static_cast<std::size_t>(page.bytes.size());
 			const auto offset = static_cast<std::size_t>(pos - page.offset);
 			if (offset < size) {
@@ -411,18 +419,29 @@ Result BufferedWriter::StorePages(const std::span<const std::byte> src) {
 				done += take;
 				continue;
 			}
-			if (offset == size && StormByte::ByteSize{size} < page_limit) {
-				auto take = std::min(src.size() - done, static_cast<std::size_t>(page_limit) - size);
-				if (next != m_pages.end())
-					take = std::min(take, static_cast<std::size_t>(next->second.offset - pos));
-				page.bytes.insert(page.bytes.end(), src.subspan(done, take));
+			auto following = std::next(page_it);
+			if (following != m_pages.end() && following->second.offset == pos) {
+				auto& island = following->second;
+				const auto island_size = static_cast<std::size_t>(island.bytes.size());
+				const auto take = std::min(src.size() - done, island_size);
+				std::copy_n(src.data() + done, take, island.bytes.data());
 				done += take;
 				continue;
 			}
+			auto take = std::min(src.size() - done, static_cast<std::size_t>(page_limit) - size);
+			if (following != m_pages.end())
+				take = std::min(take, static_cast<std::size_t>(following->second.offset - pos));
+			if (take == 0)
+				return { Status::Failed, StormByte::ByteSize{done} };
+			page.bytes.insert(page.bytes.end(), src.subspan(done, take));
+			done += take;
+			continue;
 		}
 		auto take = std::min(src.size() - done, static_cast<std::size_t>(page_limit));
 		if (next != m_pages.end())
 			take = std::min(take, static_cast<std::size_t>(next->second.offset - pos));
+		if (take == 0)
+			return { Status::Failed, StormByte::ByteSize{done} };
 		Page fresh;
 		fresh.offset = pos;
 		fresh.bytes = BinaryData(src.data() + done, StormByte::ByteSize{take});
@@ -503,36 +522,64 @@ StormByte::ByteSize BufferedWriter::RetentionStart() const noexcept {
 	return from_tell < from_water ? from_tell : from_water;
 }
 
-Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock) {
-	if (m_max_memory == StormByte::ByteSize{0})
+StormByte::ByteSize BufferedWriter::PageCap() const noexcept {
+	if (m_write_transfer > StormByte::ByteSize{0})
+		return std::min(m_max_memory, m_write_transfer);
+	auto group = StormByte::ByteSize{static_cast<std::size_t>(m_max_memory) / 8};
+	if (group == StormByte::ByteSize{0})
+		group = m_max_memory;
+	return group;
+}
+
+Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const bool protect_cursor) {
+	if (m_max_memory == StormByte::ByteSize{0} || m_pages.empty())
 		return { Status::Ok, 0 };
-	const StormByte::ByteSize low{static_cast<std::size_t>(m_max_memory) / 2};
-	while (PageDirty() > low && !m_pages.empty()) {
-		const StormByte::ByteSize keep = RetentionStart();
-		auto victim = m_pages.end();
+
+	const StormByte::ByteSize keep = RetentionStart();
+	const auto covers = [](const Page& page, const StormByte::ByteSize point) {
+		const StormByte::ByteSize end = page.offset + StormByte::ByteSize{page.bytes.size()};
+		return page.offset <= point && point < end;
+	};
+	const auto preferred = [](const StormByte::Safe::Map<std::size_t, Page>::iterator left,
+			const StormByte::Safe::Map<std::size_t, Page>::iterator right) {
+		const auto left_bytes = static_cast<std::size_t>(left->second.bytes.size());
+		const auto right_bytes = static_cast<std::size_t>(right->second.bytes.size());
+		return left_bytes > right_bytes || (left_bytes == right_bytes && left->first < right->first);
+	};
+	const auto pick = [&](const bool only_flushable) {
+		auto forward = m_pages.end();
+		auto backward = m_pages.end();
 		for (auto it = m_pages.begin(); it != m_pages.end(); ++it) {
 			const StormByte::ByteSize end = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
-			if (end <= keep) {
-				victim = it;
-				break;
+			if (only_flushable && end > keep)
+				continue;
+			if (protect_cursor && covers(it->second, m_tell))
+				continue;
+			if (covers(it->second, m_origin_pos) || it->second.offset == m_origin_pos)
+				return it;
+			if (it->second.offset > m_origin_pos) {
+				if (forward == m_pages.end() || preferred(it, forward))
+					forward = it;
 			}
+			else if (backward == m_pages.end() || preferred(it, backward))
+				backward = it;
 		}
-		const bool hard = victim == m_pages.end();
-		if (hard) {
-			if (PageDirty() < m_max_memory)
-				break;
-			victim = m_pages.begin();
-		}
-		++m_evicted;
-		if (StormByte::Buffer::IO::WriteTelemetry* io = IoTelemetry())
-			StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_evicted, m_evicted);
-		const Result evicted = MaterializeFrom(lock, victim);
-		if (evicted.status != Status::Ok)
-			return evicted;
-		if (hard && PageDirty() < m_max_memory)
-			break;
+		return forward != m_pages.end() ? forward : backward;
+	};
+
+	auto victim = pick(true);
+	if (victim == m_pages.end()) {
+		if (protect_cursor || PageDirty() < m_max_memory)
+			return { Status::Ok, 0 };
+		victim = pick(false);
+		if (victim == m_pages.end())
+			return { Status::Ok, 0 };
 	}
-	return { Status::Ok, 0 };
+
+	++m_evicted;
+	if (StormByte::Buffer::IO::WriteTelemetry* io = IoTelemetry())
+		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_evicted, m_evicted);
+	return MaterializeFrom(lock, victim);
 }
 
 Result BufferedWriter::MaterializeAll() {
@@ -780,7 +827,7 @@ Result BufferedWriter::WriteSpan(const std::span<const std::byte> src) {
 			}
 			if (room == StormByte::ByteSize{0}) {
 				NoteWait(std::chrono::steady_clock::now() - started);
-				const Result drained = CollectGarbage(lock);
+				const Result drained = CollectGarbage(lock, false);
 				if (drained.status != Status::Ok)
 					return {drained.status, StormByte::ByteSize{done}};
 				continue;
@@ -798,12 +845,9 @@ Result BufferedWriter::WriteSpan(const std::span<const std::byte> src) {
 			NoteDirty();
 			const auto threshold = std::min(m_write_threshold, m_max_memory);
 			if (threshold > StormByte::ByteSize{0} && PageDirty() >= threshold) {
-				const auto low = threshold / 2;
-				while (PageDirty() > low) {
-					const Result drained = MaterializeFrom(lock, m_pages.begin());
-					if (drained.status != Status::Ok)
-						return {drained.status, StormByte::ByteSize{done}};
-				}
+				const Result drained = CollectGarbage(lock, true);
+				if (drained.status != Status::Ok)
+					return {drained.status, StormByte::ByteSize{done}};
 			}
 			if (StormByte::Buffer::IO::WriteTelemetry* io = IoTelemetry()) {
 				StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_accepted, m_accepted);
@@ -1084,8 +1128,7 @@ StormByte::Buffer::IO::TransferSnapshot BufferedWriter::Transfers() const noexce
 	auto snapshot = m_transfers;
 	snapshot.TransferLimit = m_write_transfer;
 	if (PageMode())
-		snapshot.TransferLimit = std::min(m_max_memory, m_write_transfer > StormByte::ByteSize{0}
-			? m_write_transfer : StormByte::ByteSize{64 * 1024});
+		snapshot.TransferLimit = PageCap();
 	snapshot.PageCapacity = m_max_memory;
 	snapshot.RingCapacity = m_ring ? m_ring->Capacity() : StormByte::ByteSize{0};
 	snapshot.QueueCapacity = m_ring ? PendingCap() : StormByte::ByteSize{0};
@@ -1233,9 +1276,8 @@ Result BufferedWriter::PushAll(const std::span<const std::byte> data) {
 	{
 		StormByte::Safe::UniqueLock lock(m_mutex);
 		transfer = m_write_transfer;
-		if (PageMode())
-			transfer = std::min(m_max_memory, transfer > StormByte::ByteSize{0}
-				? transfer : StormByte::ByteSize{64 * 1024});
+		if (PageMode() && transfer > StormByte::ByteSize{0})
+			transfer = std::min(m_max_memory, transfer);
 		wait = m_max_wait;
 	}
 	const auto deadline = wait.count() == 0

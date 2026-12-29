@@ -390,8 +390,8 @@ int test_grouping_and_pressure() {
 			ASSERT_EQUAL(static_cast<std::size_t>(0), writer.Transfers().Calls);
 		}
 		ASSERT_EQUAL(Status::Ok, writer.Write(std::span(data).subspan(127, 1)).status);
-		ASSERT_EQUAL(ByteSize{64}, writer.Dirty());
-		ASSERT_EQUAL(64 / transfer, writer.Transfers().Calls);
+		ASSERT_EQUAL(ByteSize{128 - transfer}, writer.Dirty());
+		ASSERT_EQUAL(static_cast<std::size_t>(1), writer.Transfers().Calls);
 		for (const auto& push : writer.TransfersMade())
 			ASSERT_EQUAL(transfer, push.m_requested);
 		ASSERT_EQUAL(Status::Ok, writer.Write(std::span(data).subspan(128)).status);
@@ -407,6 +407,37 @@ int test_grouping_and_pressure() {
 	ASSERT_TRUE(leftovers.Close());
 	ASSERT_TRUE(leftovers.Contents() == std::vector<std::byte>(data.begin(), data.begin() + 7));
 	ASSERT_TRUE(Bounded(leftovers.TransfersMade(), 64));
+	RETURN_TEST(0);
+}
+
+int test_islands_keep_their_offsets() {
+	Writer writer({MaxMemory(64)});
+	ASSERT_TRUE(writer.Open());
+	const auto island = Pattern(8);
+	ASSERT_EQUAL(Status::Ok, writer.Seek(1000, Position::Absolute).status);
+	ASSERT_EQUAL(Status::Ok, writer.Write(std::span(island)).status);
+	ASSERT_EQUAL(Status::Ok, writer.Seek(10, Position::Absolute).status);
+	const auto sequential = Pattern(48);
+	ASSERT_EQUAL(Status::Ok, writer.Write(std::span(sequential)).status);
+	ASSERT_EQUAL(static_cast<std::size_t>(0), writer.Transfers().Calls);
+	ASSERT_EQUAL(Status::Ok, writer.Write(std::span(sequential)).status);
+	const auto pushes = writer.TransfersMade();
+	ASSERT_TRUE(!pushes.empty());
+	ASSERT_EQUAL(static_cast<std::size_t>(10), pushes.front().m_offset);
+	for (const auto& push : pushes)
+		ASSERT_TRUE(push.m_offset != 1000);
+	ASSERT_TRUE(writer.Dirty() > ByteSize{0});
+	ASSERT_TRUE(writer.Dirty() <= ByteSize{64});
+	ASSERT_EQUAL(Status::Ok, writer.Flush().status);
+	const auto contents = writer.Contents();
+	ASSERT_EQUAL(static_cast<std::size_t>(1008), contents.size());
+	ASSERT_TRUE(std::equal(sequential.begin(), sequential.end(), contents.begin() + 10));
+	ASSERT_TRUE(std::equal(sequential.begin(), sequential.end(), contents.begin() + 58));
+	ASSERT_TRUE(std::equal(island.begin(), island.end(), contents.begin() + 1000));
+	ASSERT_TRUE(std::all_of(contents.begin(), contents.begin() + 10,
+		[](const std::byte byte) { return byte == std::byte{0}; }));
+	ASSERT_TRUE(std::all_of(contents.begin() + 106, contents.begin() + 1000,
+		[](const std::byte byte) { return byte == std::byte{0}; }));
 	RETURN_TEST(0);
 }
 
@@ -657,6 +688,7 @@ int main() {
 	// -------------------
 	result += test_defaults_and_invalid_values();
 	result += test_grouping_and_pressure();
+	result += test_islands_keep_their_offsets();
 	result += test_live_reconfiguration();
 	result += test_nonseekable_peek_and_retry();
 	result += test_overwrite_fragmentation_fifo();

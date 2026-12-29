@@ -141,23 +141,27 @@ namespace StormByte {
 			 * the origin (and to the ring when both ring knobs are on).
 			 *
 			 * This is not magic RAM. Local seeks and seeks into a
-			 * still-dirty past stay in the map. Distant random writes
-			 * need a larger @ref MaxMemory or the farthest-past island
-			 * is evicted to the origin (that eviction is real I/O and
-			 * may block). A jump far ahead is supported only while it
-			 * fits; it is not the typical case. The typical case is a
-			 * correction near the write high-water and a seek back to
-			 * that front.
+			 * still-dirty past stay in the map. A far island stays
+			 * cached while a sequential run can free the budget; it is
+			 * written when nothing else can, or on @ref Flush /
+			 * @ref Close. A jump far ahead is supported only while it
+			 * fits.
 			 *
-			 * GC runs only when a write no longer fits. It then flushes a
-			 * contiguous run of the oldest pages down to half of
-			 * @ref MaxMemory, so the origin sees a burst and can go idle
-			 * again. When @ref WriteChunk and @ref BackPressure are both
-			 * set, pages inside that many bytes behind @ref Tell and behind
-			 * the high-water stay resident through the burst. They are
-			 * flushed only if the budget is still full, and only far enough
-			 * to accept the next write. A backward seek inside that
-			 * distance therefore still hits the map.
+			 * GC runs only when a write no longer fits, and then it blocks.
+			 * It flushes one contiguous group and accepts the waiting bytes
+			 * before flushing anything else, so a slow origin is not handed
+			 * the whole budget. A group continues the device cursor when
+			 * that island is dirty; otherwise it is the largest island at
+			 * or after the cursor. A small island behind a seek stays
+			 * cached while the sequential run is streamed. Gaps are not
+			 * written. @ref WriteThreshold may release one finished group
+			 * that does not contain @ref Tell, and does nothing until such
+			 * a group exists. When @ref WriteChunk and @ref BackPressure
+			 * are both set, pages inside that many bytes behind @ref Tell
+			 * and behind the high-water stay resident. They are flushed
+			 * only if the budget is still full. A backward seek inside
+			 * that distance therefore still hits the map. @ref Flush and
+			 * @ref Close still materialise every island, in offset order.
 			 *
 			 * A durable-progress ratio is
 			 * @c Materialized / HighWater when @c HighWater > 0.

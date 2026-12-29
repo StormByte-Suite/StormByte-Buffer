@@ -34,13 +34,22 @@ If you landed here from a release link and have not read the tree:
   `Seek`, `Open` and reconfiguration restore the floor. `ReadAhead` of zero
   still disables prefetch. Trimming bytes already passed by `Tell` no longer
   copies the live span. Lookback within `MaxMemory` is unchanged.
-- `BufferedWriter` still keeps writes in dirty pages until they no longer
-  fit in `MaxMemory`. Pressure then flushes the oldest pages in one burst
-  down to half the budget, instead of trickling one page per write. When
-  `WriteChunk` and `BackPressure` are both set, that lookback behind `Tell`
-  and behind the high-water stays resident through the burst, so a backward
-  seek inside the configured pressure still hits the map. It is flushed only
-  if the budget is still full, and only far enough to accept the next write.
+- `BufferedWriter` keeps dirty bytes in offset-ordered islands up to
+  `MaxMemory`. Contiguous writes grow one page, capped by `WriteTransfer`
+  or, when transfer is unlimited, by one eighth of `MaxMemory` (the whole
+  budget when that eighth is zero). A gap is another island and is never
+  filled. The origin stays idle until a write does not fit. Pressure then
+  blocks the caller, flushes one contiguous group, and accepts the waiting
+  bytes before flushing anything else, so a slow disk is not given the
+  whole cache. The group continues the device cursor when it can;
+  otherwise it is the largest island at or after that cursor, which keeps
+  a small seek island cached while a sequential run is streamed.
+  `WriteThreshold` may release one finished group that does not contain
+  the cursor, and does nothing until such a group exists. `Flush` and
+  `Close` still materialise every island in offset order. When
+  `WriteChunk` and `BackPressure` are both set, that lookback stays
+  resident unless the budget is still full. Unlimited `WriteTransfer` is
+  no longer treated as a 64 KiB page or push.
 
 [4.0.1]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...4.0.1
 

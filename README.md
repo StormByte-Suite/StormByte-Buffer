@@ -444,21 +444,27 @@ No device profiles or new detection are involved.
 | `WriteTransfer` | Unlimited / unlimited | Maximum `OriginPush` request in direct, ring, page, eviction, Flush and Close paths. Short writes are retried using requests no larger than this maximum. |
 | `WriteChunk` | Existing defaults / disables ring | Legacy ring unit and drain trigger, **not** a universal transfer maximum. |
 | `BackPressure` | Existing defaults / disables ring | Logical ring admission capacity is `WriteChunk * BackPressure`, checked for overflow. |
-| `WriteThreshold` | 0 / memory-pressure drains only | Page high watermark, clamped to `MaxMemory`. At or above it, drain in offset order to at most half that watermark. |
+| `WriteThreshold` | 0 / memory-pressure drains only | Page high watermark, clamped to `MaxMemory`. At or above it, one finished group that does not contain the cursor may be released. It does not drain to half and it does not flush the live tail. |
 | `MaxMemory` | Existing defaults / no page cache | Payload-byte budget of reader pages or writer dirty pages, not an RSS limit. Pages take priority over the ring. |
 | `MaxWait` | 0 ms / unlimited | Wait limit; negative or overflowing durations are rejected by configuration. A blocking origin hook must implement its own timeout/cancellation. |
 
-Writer pages accumulate contiguous small writes up to
-`min(MaxMemory, WriteTransfer)` (64 KiB in place of unlimited
-`WriteTransfer`). They are bounded segments rather than an ever-growing
-contiguous allocation. Drain pages in the **calling thread**, with the state
-mutex released during origin I/O. Only the legacy ring uses a background
-writer. A request larger than the page budget is processed incrementally;
-it never waits for the entire request to fit. Memory pressure drains without
-waiting for the threshold; Flush, Close and reconfiguration drain all tails.
-Sparse offsets and overlapping writes retain their exact byte contents.
-Fragmented or short contiguous ranges can produce transfers smaller than the
-maximum; the maximum is not a promise of full-sized transfers.
+Writer pages accumulate one contiguous island up to `WriteTransfer` when that
+knob is set. Unlimited `WriteTransfer` grows a page to one eighth of
+`MaxMemory` (the whole budget when that eighth is zero), not to 64 KiB and
+not to the entire budget. A gap starts another island and is never filled
+with bytes the caller did not write. Pressure blocks in the **calling
+thread** and flushes one group, then stores the waiting bytes before
+flushing again. The group continues the device cursor when it can;
+otherwise it is the largest island at or after that cursor, so a small
+seek island stays cached. The state mutex is released during origin I/O.
+Only the legacy ring uses a background writer. A request larger than the
+page budget is processed incrementally; it never waits for the entire
+request to fit. `WriteThreshold` can release one finished group early and
+will not evict the page that contains the cursor. Flush, Close and
+reconfiguration drain every island in offset order. Sparse offsets and
+overlapping writes retain their exact byte contents. A short contiguous
+range can produce a transfer smaller than the maximum; the maximum is not
+a promise of full-sized transfers.
 
 ```cpp
 using namespace StormByte::Buffer::IO;
@@ -605,9 +611,9 @@ int main() {
 
 ### BufferedWriter
 
-Public base for a binary sink. Leaves implement `OriginOpen`, `OriginClose`, `OriginPush`, `OriginFlush`, `OriginTruncate`. Writes are lazy up to `MaxMemory`. The origin is not touched on every write. When a write no longer fits, the oldest dirty pages are flushed in one burst down to half the budget, then the disk can sit idle until the budget fills again. If `WriteChunk` and `BackPressure` are both set, that many bytes behind `Tell` and behind the high-water stay dirty across the burst, so a backward seek inside the configured pressure still hits memory. Public `Flush` and the Flush inside `Close` count toward `MeanRate`. Internal drains do not.
+Public base for a binary sink. Leaves implement `OriginOpen`, `OriginClose`, `OriginPush`, `OriginFlush`, `OriginTruncate`. Writes are lazy up to `MaxMemory`. The origin is not touched on every write. When a write no longer fits, the caller blocks while one contiguous group is flushed, then the waiting bytes are accepted before anything else is flushed. The group continues the device cursor when that island is dirty; otherwise it is the largest island at or after the cursor, and a small seek island stays in memory. Gaps are not written. `Flush` and `Close` materialise every remaining island in offset order. If `WriteChunk` and `BackPressure` are both set, that many bytes behind `Tell` and behind the high-water stay dirty unless the budget is still full. Public `Flush` and the Flush inside `Close` count toward `MeanRate`. Internal drains do not.
 
-`Seek` is logical. Materializing a page (eviction, flush or close) moves the origin. Nearby corrections and far-future islands are supported while memory allows. Eviction prefers the oldest dirty page behind the origin cursor.
+`Seek` is logical. Materializing an island (pressure, threshold, flush or close) moves the origin only to that island's offset. Nearby corrections and far-future islands stay dirty while memory allows. A sequential run is preferred over a small island, so the extra physical seek waits until the island itself has to be written.
 
 Exceptions from origin hooks are converted to `Status::Error`; `Open` returns `false` when setup or telemetry creation throws, and `Close` returns `false` when closing the origin fails.
 

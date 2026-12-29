@@ -514,15 +514,32 @@ namespace StormByte {
 						StormByte::ByteSize RetentionStart() const noexcept;
 
 						/**
-						 * @brief Materialise old pages until the budget has slack.
+						 * @brief Largest contiguous dirty page this policy will grow.
+						 * @return Bytes. Caller holds @c m_mutex.
+						 *
+						 * @c WriteTransfer caps a page when it is set. Unlimited transfer
+						 * uses one eighth of @c MaxMemory, or the whole budget when that
+						 * eighth is zero. A large budget is therefore several groups, and
+						 * a pressure flush can release one without copying the rest.
+						 */
+						StormByte::ByteSize PageCap() const noexcept;
+
+						/**
+						 * @brief Materialise one dirty group.
 						 * @param lock Coordinator lock held by the caller. Released during origin I/O.
+						 * @param protect_cursor When true, a page that contains @c Tell stays resident.
 						 * @return Ok, Error or Failed.
 						 *
-						 * Drains a contiguous old run down to half of @c MaxMemory.
-						 * Pages inside the lookback stay resident unless the budget
-						 * is still full. Internal. Does not count toward MeanRate.
+						 * Prefers the island that continues the device cursor, then the
+						 * largest island at or after that cursor, then a backward island.
+						 * A group is one contiguous page: a gap is never filled. Pages
+						 * inside the lookback stay resident unless the budget is still
+						 * full. One call releases one group and returns, so the caller
+						 * can accept new bytes before another flush. Internal. Does not
+						 * count toward MeanRate.
 						 */
-						StormByte::Buffer::IO::Result CollectGarbage(StormByte::Safe::UniqueLock& lock);
+						StormByte::Buffer::IO::Result CollectGarbage(StormByte::Safe::UniqueLock& lock,
+							bool protect_cursor);
 
 						/**
 						 * @brief Materialise every page in offset order.
