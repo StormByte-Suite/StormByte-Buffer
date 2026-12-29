@@ -528,7 +528,8 @@ namespace StormByte {
 						/**
 						 * @brief Materialise one dirty group.
 						 * @param lock Coordinator lock held by the caller. Released during origin I/O.
-						 * @param protect_cursor When true, a page that contains @c Tell stays resident.
+						 * @param protect_cursor When true, the page that contains or ends at
+						 *        @c Tell stays resident.
 						 * @return Ok, Error or Failed.
 						 *
 						 * Prefers the island that continues the device cursor, then the

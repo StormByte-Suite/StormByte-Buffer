@@ -556,8 +556,11 @@ Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const b
 			const StormByte::ByteSize end = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
 			if (only_flushable && end > keep)
 				continue;
-			if (protect_cursor && covers(it->second, m_tell))
-				continue;
+			if (protect_cursor) {
+				const StormByte::ByteSize tail = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
+				if (it->second.offset <= m_tell && m_tell <= tail)
+					continue;
+			}
 			if (covers(it->second, m_origin_pos) || it->second.offset == m_origin_pos)
 				return it;
 			if (it->second.offset > m_origin_pos) {
