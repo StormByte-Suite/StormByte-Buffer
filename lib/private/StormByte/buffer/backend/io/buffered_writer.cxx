@@ -217,6 +217,7 @@ void BufferedWriter::NoteDirty() const noexcept {
 		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_dirty, now);
 		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_dirty_peak, m_dirty_peak);
 		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_cap, m_ring ? PendingCap() : StormByte::ByteSize{0});
+		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_budget, m_max_memory);
 		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_saturated, m_saturated);
 	}
 }

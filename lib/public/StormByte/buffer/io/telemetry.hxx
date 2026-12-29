@@ -426,6 +426,12 @@ namespace StormByte {
 					StormByte::ByteSize Cap() const noexcept;
 
 					/**
+					 * @brief Page-cache budget at this snapshot.
+					 * @return MaxMemory. 0 when the page cache is off.
+					 */
+					StormByte::ByteSize Budget() const noexcept;
+
+					/**
 					 * @brief Logical Seek calls (Tell only).
 					 * @return Count.
 					 */
@@ -544,6 +550,10 @@ namespace StormByte {
 					 * @brief Ring cap, or 0 if off.
 					 */
 					mutable StormByte::ByteSize m_cap;
+					/**
+					 * @brief Page MaxMemory, or 0 if the page cache is off.
+					 */
+					mutable StormByte::ByteSize m_budget;
 					/**
 					 * @brief Logical Seek calls.
 					 */

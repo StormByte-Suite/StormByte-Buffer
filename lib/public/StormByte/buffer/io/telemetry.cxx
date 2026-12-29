@@ -201,6 +201,7 @@ WriteTelemetry::WriteTelemetry() noexcept:
 	m_dirty{0},
 	m_dirty_peak{0},
 	m_cap{0},
+	m_budget{0},
 	m_seek_logical{0},
 	m_seek_origin{0},
 	m_seek_saved_full{0},
@@ -257,6 +258,10 @@ StormByte::ByteSize WriteTelemetry::DirtyPeak() const noexcept {
 
 StormByte::ByteSize WriteTelemetry::Cap() const noexcept {
 	return StormByte::Buffer::Backend::LoadTelemetryCounter(m_cap);
+}
+
+StormByte::ByteSize WriteTelemetry::Budget() const noexcept {
+	return StormByte::Buffer::Backend::LoadTelemetryCounter(m_budget);
 }
 
 std::size_t WriteTelemetry::SeekLogical() const noexcept {
@@ -317,6 +322,7 @@ WriteTelemetry::operator StormByte::Safe::String() const {
 	Append(text, "Dirty", Dirty());
 	Append(text, "DirtyPeak", DirtyPeak());
 	Append(text, "Cap", Cap());
+	Append(text, "Budget", Budget());
 	Append(text, "SeekLogical", static_cast<std::uint64_t>(SeekLogical()));
 	Append(text, "SeekOrigin", static_cast<std::uint64_t>(SeekOrigin()));
 	Append(text, "SeekSavedFull", static_cast<std::uint64_t>(SeekSavedFull()));

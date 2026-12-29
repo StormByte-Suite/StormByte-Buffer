@@ -53,7 +53,8 @@ If you landed here from a release link and have not read the tree:
   no longer treated as a 64 KiB page or push. `Flush` and `Close`
   still write every island before they return, and neither a pressure
   flush nor `Flush` moves `Tell`. A regression test seeks, overlaps
-  islands and reads the origin back bit for bit.
+  islands and reads the origin back bit for bit. Write telemetry
+  `Budget` reports the page-cache `MaxMemory` (`Cap` stays the ring).
 
 [4.0.1]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.0...4.0.1
 
