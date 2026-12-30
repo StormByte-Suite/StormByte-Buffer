@@ -670,18 +670,24 @@ void BufferedReader::Worker() {
 				if (need > m_read_chunk)
 					need = m_read_chunk;
 				if (m_max_memory > StormByte::ByteSize{0}) {
-					const auto back = Lookback();
-					const auto room = m_max_memory > back ? m_max_memory - back : m_max_memory;
-					// Ahead of Tell cannot eat the lookback, and a full cap is not a reason
-					// to stop: history behind the lookback is evicted so the next burst fits.
-					if (room == StormByte::ByteSize{0} || covered >= room)
+					// Lookback is freed from history when this pull would not fit.
+					// Do not reserve it up front: a cold fill of MaxMemory must stay
+					// whole read-chunks, or the last chunk is split into an extra pull.
+					if (covered >= m_max_memory)
 						break;
-					if (need > room - covered)
-						need = room - covered;
+					if (need > m_max_memory - covered)
+						need = m_max_memory - covered;
 					if (CachedBytes() + need > m_max_memory) {
 						EvictForPrefetch(need);
-						if (CachedBytes() + need > m_max_memory)
-							break;
+						if (CachedBytes() + need > m_max_memory) {
+							const auto free = m_max_memory > CachedBytes()
+								? m_max_memory - CachedBytes()
+								: StormByte::ByteSize{0};
+							if (free == StormByte::ByteSize{0})
+								break;
+							if (need > free)
+								need = free;
+						}
 					}
 				}
 			}

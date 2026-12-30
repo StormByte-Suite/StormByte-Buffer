@@ -643,9 +643,12 @@ int test_sequential_capped_window_slides() {
 	ASSERT_TRUE(io->CachedPeak() <= StormByte::ByteSize{cap});
 	ASSERT_TRUE(io->Cached() <= StormByte::ByteSize{cap});
 	ASSERT_TRUE(io->Evicted() > 0);
-	// One origin pull per read chunk, not one per 3000-byte consumer read.
-	ASSERT_TRUE(in.Transfers().Calls > 0);
-	ASSERT_TRUE(in.Transfers().Calls < 200);
+	// 16 KiB window: refills are shorter than ReadChunk, so the call count is
+	// higher than file/64KiB, but still not one origin read per 3000-byte step.
+	const auto calls = in.Transfers().Calls;
+	const auto steps = (kHexFile + 2999) / 3000;
+	ASSERT_TRUE(calls > 0);
+	ASSERT_TRUE(calls * 2 < steps);
 	const std::size_t back = 8 * 1024;
 	if (SeekExpectTell(in, kHexFile - back) != 0)
 		return 1;
