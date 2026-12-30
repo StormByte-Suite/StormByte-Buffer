@@ -685,6 +685,20 @@ int test_sequential_lookback_after_cap() {
 		return 1;
 	ASSERT_EQUAL(origin, io->Origin());
 	ASSERT_EQUAL(calls, in.Transfers().Calls);
+	// 1 MiB cap keeps up to 1 MiB behind Tell, not one percent (~10 KiB).
+	const std::size_t packet = 64 * 1024;
+	if (SeekExpectTell(in, stop - packet) != 0)
+		return 1;
+	if (ReadExpect(in, stop - packet, packet) != 0)
+		return 1;
+	ASSERT_EQUAL(origin, io->Origin());
+	ASSERT_EQUAL(calls, in.Transfers().Calls);
+	// Past both the lookback and a full 1 MiB cap is a miss.
+	if (SeekExpectTell(in, stop - 1024 * 1024 - 128 * 1024) != 0)
+		return 1;
+	if (ReadExpect(in, stop - 1024 * 1024 - 128 * 1024, 4096) != 0)
+		return 1;
+	ASSERT_TRUE(io->Origin() > origin);
 	RETURN_TEST(0);
 }
 

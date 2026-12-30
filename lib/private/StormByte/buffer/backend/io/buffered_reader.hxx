@@ -485,11 +485,13 @@ namespace StormByte {
 						void EraseRange(StormByte::ByteSize from, StormByte::ByteSize to) const;
 
 						/**
-						 * @brief Bytes kept behind @ref Tell when the cap is full.
-						 * @return One percent of @ref MaxMemory, at least 4 KiB, and never so
-						 * large that a 4 KiB pull cannot fit. Zero when the cap cannot hold that.
+						 * @brief Bytes kept behind @ref Tell when a later pull would not fit.
+						 * @return From 64 KiB up to 1 MiB, never so much that one @ref ReadChunk
+						 * cannot still be pulled. Zero when @ref MaxMemory is 64 KiB or less,
+						 * or when that chunk no longer leaves 64 KiB.
 						 *
-						 * Caller holds @c m_mutex.
+						 * Not a fraction of @ref MaxMemory: a small backward seek is a packet,
+						 * not a percentage of the cap. Caller holds @c m_mutex.
 						 */
 						StormByte::ByteSize Lookback() const noexcept;
 

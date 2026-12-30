@@ -153,6 +153,11 @@ namespace StormByte {
 			 * Overlap and abutment merge, even past @ref ReadAhead.
 			 * @ref MaxMemory is an approximate cap: overflow evicts the
 			 * spans farthest from @ref Tell, not the whole cache.
+			 * History behind @ref Tell is kept as a fixed lookback, from
+			 * 64 KiB up to 1 MiB, and never so much that one @ref ReadChunk
+			 * cannot still be pulled. There is no lookback when
+			 * @ref MaxMemory is 64 KiB or less. A seek inside that lookback
+			 * is a hit. The tail already cached at a known end of file stays.
 			 * @ref MaxMemory of 0 stores no cache. A non-seekable origin
 			 * keeps a single forward span.
 			 *

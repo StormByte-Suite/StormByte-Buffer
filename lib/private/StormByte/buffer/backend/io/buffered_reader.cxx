@@ -859,16 +859,19 @@ void BufferedReader::CommitSpan(const StormByte::ByteSize start, FIFO&& piece) c
 }
 
 StormByte::ByteSize BufferedReader::Lookback() const noexcept {
-	constexpr StormByte::ByteSize kFloor{4 * 1024};
-	if (m_max_memory <= kFloor)
+	// A backward seek that fits in the caller's own buffer never reaches this
+	// cache. 64 KiB is that floor; 1 MiB covers a packet-sized correction.
+	constexpr StormByte::ByteSize Minimum{64 * 1024};
+	constexpr StormByte::ByteSize Maximum{1024 * 1024};
+	if (m_max_memory <= Minimum)
 		return StormByte::ByteSize{0};
-	const auto room = m_max_memory - kFloor;
-	auto desired = m_max_memory / 100;
-	if (desired < kFloor)
-		desired = kFloor;
-	if (desired > room)
-		desired = room;
-	return desired;
+	auto reserve = m_read_chunk > StormByte::ByteSize{0} ? m_read_chunk : Minimum;
+	if (reserve >= m_max_memory)
+		return StormByte::ByteSize{0};
+	const auto room = m_max_memory - reserve;
+	if (room < Minimum)
+		return StormByte::ByteSize{0};
+	return room < Maximum ? room : Maximum;
 }
 
 StormByte::ByteSize BufferedReader::AheadTarget() const noexcept {
