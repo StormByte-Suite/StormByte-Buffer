@@ -154,10 +154,11 @@ namespace StormByte {
 			 * @ref MaxMemory is an approximate cap: overflow evicts the
 			 * spans farthest from @ref Tell, not the whole cache.
 			 * History behind @ref Tell is kept as a fixed lookback, from
-			 * 64 KiB up to 1 MiB, and never so much that one @ref ReadChunk
-			 * cannot still be pulled. There is no lookback when
-			 * @ref MaxMemory is 64 KiB or less. A seek inside that lookback
-			 * is a hit. The tail already cached at a known end of file stays.
+			 * 64 KiB up to 1 MiB. It leaves the configured @ref ReadAhead
+			 * and at least one @ref ReadChunk for the next pull. There is
+			 * no lookback when @ref MaxMemory is 64 KiB or less. A seek
+			 * inside that lookback is a hit. The tail already cached at a
+			 * known end of file stays.
 			 * One earlier island, the bytes nearest the cursor of the last
 			 * far seek, is kept when lookback and the live window leave
 			 * room. The live window wins when they no longer fit.

@@ -726,15 +726,17 @@ int test_previous_island_survives_far_seek() {
 		return 1;
 	if (ReadExpect(in, far, ahead) != 0)
 		return 1;
-	const auto origin = io->Origin();
-	const auto calls = in.Transfers().Calls;
+	const auto hit_back = io->HitBack();
+	const auto miss = io->Miss();
 	constexpr std::size_t back = 4 * 1024;
 	if (SeekExpectTell(in, first - back) != 0)
 		return 1;
 	if (ReadExpect(in, first - back, back) != 0)
 		return 1;
-	ASSERT_EQUAL(origin, io->Origin());
-	ASSERT_EQUAL(calls, in.Transfers().Calls);
+	// The 4 KiB are a hit. The worker may then refill past the island, so
+	// Origin and Calls are allowed to move after Read returns.
+	ASSERT_EQUAL(hit_back + StormByte::ByteSize{back}, io->HitBack());
+	ASSERT_EQUAL(miss, io->Miss());
 	RETURN_TEST(0);
 }
 

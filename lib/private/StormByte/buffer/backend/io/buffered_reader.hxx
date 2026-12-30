@@ -486,9 +486,9 @@ namespace StormByte {
 
 						/**
 						 * @brief Bytes kept behind @ref Tell when a later pull would not fit.
-						 * @return From 64 KiB up to 1 MiB, never so much that one @ref ReadChunk
-						 * cannot still be pulled. Zero when @ref MaxMemory is 64 KiB or less,
-						 * or when that chunk no longer leaves 64 KiB.
+						 * @return From 64 KiB up to 1 MiB. Never eats the configured @ref ReadAhead
+						 * or one @ref ReadChunk, whichever is larger. Zero when @ref MaxMemory
+						 * is 64 KiB or less, or when that reserve no longer leaves 64 KiB.
 						 *
 						 * Not a fraction of @ref MaxMemory: a small backward seek is a packet,
 						 * not a percentage of the cap. Caller holds @c m_mutex.
