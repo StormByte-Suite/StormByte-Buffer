@@ -485,6 +485,41 @@ namespace StormByte {
 						void EraseRange(StormByte::ByteSize from, StormByte::ByteSize to) const;
 
 						/**
+						 * @brief Bytes kept behind @ref Tell when the cap is full.
+						 * @return One percent of @ref MaxMemory, at least 4 KiB, and never so
+						 * large that a 4 KiB pull cannot fit. Zero when the cap cannot hold that.
+						 *
+						 * Caller holds @c m_mutex.
+						 */
+						StormByte::ByteSize Lookback() const noexcept;
+
+						/**
+						 * @brief Coverage the worker should hold ahead of @ref Tell.
+						 * @return The live window, clamped so lookback and ahead fit in @ref MaxMemory.
+						 *
+						 * Caller holds @c m_mutex.
+						 */
+						StormByte::ByteSize AheadTarget() const noexcept;
+
+						/**
+						 * @brief Coverage at which a drained window is filled again.
+						 * @return Half of @ref AheadTarget.
+						 *
+						 * Caller holds @c m_mutex. Above this the worker stays idle so a
+						 * sequential read refills in bursts instead of one chunk at a time.
+						 */
+						StormByte::ByteSize AheadLow() const noexcept;
+
+						/**
+						 * @brief Drop history and distant islands until @p need more bytes fit.
+						 * @param need Bytes about to be pulled. Zero does nothing.
+						 *
+						 * Keeps @ref Lookback behind @ref Tell and does nothing once the
+						 * cached frontier is already at a known end of file. Caller holds @c m_mutex.
+						 */
+						void EvictForPrefetch(StormByte::ByteSize need) const;
+
+						/**
 						 * @brief Insert @p piece at @p start and merge overlap / abutment.
 						 * @param start Stream offset of @p piece[0].
 						 * @param piece Owned bytes. Ignored when @ref MaxMemory is 0.
@@ -495,9 +530,9 @@ namespace StormByte {
 						 * @brief Evict spans farthest from @ref Tell until @ref MaxMemory.
 						 *
 						 * @c 0 drops the whole map. A span that contains @ref Tell,
-						 * or that ends exactly on it, is trimmed last. The bytes kept
-						 * are those nearest the cursor, so a cursor sitting on the
-						 * last byte retains the tail instead of dropping it.
+						 * or that ends exactly on it, is trimmed last and keeps the
+						 * bytes nearest the cursor. History past @ref Lookback is released
+						 * by @ref EvictForPrefetch before a pull that would not fit.
 						 */
 						void CollectGarbage() const;
 

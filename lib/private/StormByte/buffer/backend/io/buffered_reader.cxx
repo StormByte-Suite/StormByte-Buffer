@@ -616,9 +616,13 @@ void BufferedReader::RequestPrefetch() const {
 		return;
 	if (m_grown_ahead == StormByte::ByteSize{0} || m_max_memory == StormByte::ByteSize{0})
 		return;
-	if (CoverageFrom(m_tell) >= m_grown_ahead)
+	const StormByte::ByteSize covered = CoverageFrom(m_tell);
+	const StormByte::ByteSize target = AheadTarget();
+	// Drain until half the window is left, then fill it again. Topping up on
+	// every read keeps the disk locked to the consumer.
+	if (target == StormByte::ByteSize{0} || covered >= target || covered > AheadLow())
 		return;
-	m_prefetch_target = m_grown_ahead;
+	m_prefetch_target = target;
 	m_prefetch_run = true;
 	m_cancel_prefetch.store(false);
 	m_cv.notify_all();
@@ -666,17 +670,19 @@ void BufferedReader::Worker() {
 				if (need > m_read_chunk)
 					need = m_read_chunk;
 				if (m_max_memory > StormByte::ByteSize{0}) {
-					const StormByte::ByteSize used = CachedBytes();
-					if (used >= m_max_memory) {
-						CollectGarbage();
-						if (CachedBytes() >= m_max_memory)
+					const auto back = Lookback();
+					const auto room = m_max_memory > back ? m_max_memory - back : m_max_memory;
+					// Ahead of Tell cannot eat the lookback, and a full cap is not a reason
+					// to stop: history behind the lookback is evicted so the next burst fits.
+					if (room == StormByte::ByteSize{0} || covered >= room)
+						break;
+					if (need > room - covered)
+						need = room - covered;
+					if (CachedBytes() + need > m_max_memory) {
+						EvictForPrefetch(need);
+						if (CachedBytes() + need > m_max_memory)
 							break;
 					}
-					// Never prefetch past the cap ahead of Tell; that would force a tail copy on trim.
-					if (covered >= m_max_memory)
-						break;
-					if (need > m_max_memory - covered)
-						need = m_max_memory - covered;
 				}
 			}
 			if (!m_owner)
@@ -789,6 +795,8 @@ void BufferedReader::EraseRange(const StormByte::ByteSize from, const StormByte:
 void BufferedReader::CommitSpan(const StormByte::ByteSize start, FIFO&& piece) const {
 	if (m_max_memory == StormByte::ByteSize{0} || piece.Available() == StormByte::ByteSize{0})
 		return;
+	if (CachedBytes() + piece.Available() > m_max_memory)
+		EvictForPrefetch(piece.Available());
 
 	const StormByte::ByteSize piece_end = SpanEnd(start, piece);
 	auto it = m_spans.upper_bound(start);
@@ -844,6 +852,98 @@ void BufferedReader::CommitSpan(const StormByte::ByteSize start, FIFO&& piece) c
 	NoteResident();
 }
 
+StormByte::ByteSize BufferedReader::Lookback() const noexcept {
+	constexpr StormByte::ByteSize kFloor{4 * 1024};
+	if (m_max_memory <= kFloor)
+		return StormByte::ByteSize{0};
+	const auto room = m_max_memory - kFloor;
+	auto desired = m_max_memory / 100;
+	if (desired < kFloor)
+		desired = kFloor;
+	if (desired > room)
+		desired = room;
+	return desired;
+}
+
+StormByte::ByteSize BufferedReader::AheadTarget() const noexcept {
+	auto goal = m_grown_ahead;
+	if (m_max_memory == StormByte::ByteSize{0})
+		return goal;
+	const auto back = Lookback();
+	if (back < m_max_memory) {
+		const auto room = m_max_memory - back;
+		if (goal > room)
+			goal = room;
+	}
+	else if (goal > m_max_memory)
+		goal = m_max_memory;
+	return goal;
+}
+
+StormByte::ByteSize BufferedReader::AheadLow() const noexcept {
+	return AheadTarget() / 2;
+}
+
+void BufferedReader::EvictForPrefetch(const StormByte::ByteSize need) const {
+	if (m_max_memory == StormByte::ByteSize{0} || need == StormByte::ByteSize{0})
+		return;
+	if (m_owner && m_owner->OriginHasSize()) {
+		const auto size = m_owner->OriginSize();
+		if (size.has_value() && m_tell + CoverageFrom(m_tell) >= *size)
+			return;
+	}
+
+	const auto back = Lookback();
+	const auto history = m_tell > back ? m_tell - back : StormByte::ByteSize{0};
+	if (history > StormByte::ByteSize{0}) {
+		const auto before = CachedBytes();
+		EraseRange(StormByte::ByteSize{0}, history);
+		if (CachedBytes() < before)
+			++m_evicted;
+	}
+
+	while (CachedBytes() + need > m_max_memory && !m_spans.empty()) {
+		const auto pull_at = m_tell + CoverageFrom(m_tell);
+		auto victim = m_spans.end();
+		StormByte::ByteSize farthest{0};
+		for (auto it = m_spans.begin(); it != m_spans.end(); ++it) {
+			const auto end = SpanEnd(it->first, it->second);
+			const bool live = (m_tell >= it->first && m_tell < end) || end == m_tell
+				|| (pull_at >= it->first && pull_at < end);
+			if (live)
+				continue;
+			const auto distance = DistanceToTell(it->first, it->second, m_tell);
+			if (victim == m_spans.end() || distance > farthest) {
+				victim = it;
+				farthest = distance;
+			}
+		}
+		if (victim != m_spans.end()) {
+			m_spans.erase(victim);
+			++m_evicted;
+			continue;
+		}
+
+		auto it = FindSpan(m_tell);
+		if (it == m_spans.end()) {
+			for (auto candidate = m_spans.begin(); candidate != m_spans.end(); ++candidate)
+				if (SpanEnd(candidate->first, candidate->second) == m_tell)
+					it = candidate;
+		}
+		if (it == m_spans.end() || it->first >= m_tell)
+			break;
+		const auto overflow = CachedBytes() + need - m_max_memory;
+		const auto behind = m_tell - it->first;
+		const auto drop = overflow < behind ? overflow : behind;
+		if (drop == StormByte::ByteSize{0})
+			break;
+		EraseRange(it->first, it->first + drop);
+		++m_evicted;
+	}
+	if (StormByte::Buffer::IO::ReadTelemetry* io = IoTelemetry())
+		StormByte::Buffer::Backend::StoreTelemetryCounter(io->m_evicted, m_evicted);
+}
+
 void BufferedReader::CollectGarbage() const {
 	if (m_max_memory == StormByte::ByteSize{0}) {
 		m_evicted += m_spans.size();
@@ -893,6 +993,21 @@ void BufferedReader::CollectGarbage() const {
 		const StormByte::ByteSize others = CachedBytes() - it->second.Available();
 		const StormByte::ByteSize budget = m_max_memory > others ? m_max_memory - others : StormByte::ByteSize{0};
 		if (budget == StormByte::ByteSize{0}) {
+			// A pure lookback span must not push out the bytes at Tell.
+			auto history = m_spans.end();
+			for (auto candidate = m_spans.begin(); candidate != m_spans.end(); ++candidate) {
+				if (candidate == it)
+					continue;
+				if (SpanEnd(candidate->first, candidate->second) <= m_tell) {
+					history = candidate;
+					break;
+				}
+			}
+			if (history != m_spans.end()) {
+				m_spans.erase(history);
+				++m_evicted;
+				continue;
+			}
 			m_spans.erase(it);
 			++m_evicted;
 			break;
@@ -1095,7 +1210,11 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 		if (consume)
 			NoteSlack(CoverageFrom(m_tell), n);
 		if (CoverageFrom(m_tell) < n && !m_origin_exhausted && !m_failed && !m_hold_prefetch) {
-			m_prefetch_target = CoverageGoal(n);
+			auto goal = CoverageGoal(n);
+			const auto ahead = AheadTarget();
+			if (ahead > goal)
+				goal = ahead;
+			m_prefetch_target = goal;
 			m_prefetch_run = true;
 			m_cancel_prefetch.store(false);
 			m_cv.notify_all();
@@ -1126,8 +1245,9 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 				}
 			}
 		}
-		else if (consume && !m_hold_prefetch && m_grown_ahead > StormByte::ByteSize{0}) {
-			m_prefetch_target = m_grown_ahead;
+		else if (consume && !m_hold_prefetch && AheadTarget() > StormByte::ByteSize{0}
+				&& CoverageFrom(m_tell) <= AheadLow()) {
+			m_prefetch_target = AheadTarget();
 			m_prefetch_run = true;
 			m_cancel_prefetch.store(false);
 			m_cv.notify_all();

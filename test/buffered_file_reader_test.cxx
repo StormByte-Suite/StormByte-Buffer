@@ -643,12 +643,45 @@ int test_sequential_capped_window_slides() {
 	ASSERT_TRUE(io->CachedPeak() <= StormByte::ByteSize{cap});
 	ASSERT_TRUE(io->Cached() <= StormByte::ByteSize{cap});
 	ASSERT_TRUE(io->Evicted() > 0);
+	// One origin pull per read chunk, not one per 3000-byte consumer read.
+	ASSERT_TRUE(in.Transfers().Calls > 0);
+	ASSERT_TRUE(in.Transfers().Calls < 200);
 	const std::size_t back = 8 * 1024;
 	if (SeekExpectTell(in, kHexFile - back) != 0)
 		return 1;
 	if (ReadExpect(in, kHexFile - back, back) != 0)
 		return 1;
 	ASSERT_EQUAL(StormByte::ByteSize{kHexFile}, io->Origin());
+	RETURN_TEST(0);
+}
+
+int test_sequential_lookback_after_cap() {
+	const auto path = HexPath();
+	ASSERT_TRUE(WriteHexFile(path));
+	constexpr std::size_t cap = 1024 * 1024;
+	BufferedFileReader in(Loc(path), P(256 * 1024, cap));
+	ASSERT_TRUE(in.Open());
+	constexpr std::size_t stop = 2 * 1024 * 1024;
+	std::size_t at = 0;
+	while (at < stop) {
+		const std::size_t n = (stop - at) < 3000 ? (stop - at) : 3000;
+		if (ReadExpect(in, at, n) != 0)
+			return 1;
+		at += n;
+	}
+	const auto* io = IoTel(in);
+	ASSERT_TRUE(io != nullptr);
+	const auto origin = io->Origin();
+	const auto calls = in.Transfers().Calls;
+	ASSERT_TRUE(calls > 0);
+	ASSERT_TRUE(calls < stop / (32 * 1024));
+	const std::size_t back = 4 * 1024;
+	if (SeekExpectTell(in, stop - back) != 0)
+		return 1;
+	if (ReadExpect(in, stop - back, back) != 0)
+		return 1;
+	ASSERT_EQUAL(origin, io->Origin());
+	ASSERT_EQUAL(calls, in.Transfers().Calls);
 	RETURN_TEST(0);
 }
 
@@ -1552,6 +1585,7 @@ int main() {
 	result += test_max_memory_zero_still_reads();
 	result += test_readahead_knobs();
 	result += test_sequential_capped_window_slides();
+	result += test_sequential_lookback_after_cap();
 	result += test_sequential_contiguous_blocks_single_span();
 	result += test_sequential_overlapping_pulls_merge();
 	result += test_sequential_large_benchmark();

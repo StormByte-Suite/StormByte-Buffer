@@ -21,6 +21,18 @@ If you landed here from a release link and have not read the tree:
 ## [Unreleased]
 [Unreleased]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.1...HEAD
 
+### Fixed
+
+- `BufferedReader` keeps prefetching a sequential file after the cache
+  reaches `MaxMemory`. History behind `Tell` is dropped down to a lookback
+  of one percent of `MaxMemory` (at least 4 KiB, and never so much that 4 KiB
+  cannot still be pulled) once the bytes still ahead fall to half the live
+  window. The worker then fills that window again instead of stopping because
+  the cap is full, so the rest of the file is not read from disk one consumer
+  request at a time. A seek back inside the lookback stays a hit, and the
+  tail already cached at a known end of file is left in place. No public
+  symbol or type layout changed.
+
 ## [4.0.1] - 2026-12-27
 
 ### Changed
