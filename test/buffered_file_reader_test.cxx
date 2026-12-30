@@ -676,24 +676,33 @@ int test_sequential_lookback_after_cap() {
 	ASSERT_TRUE(io != nullptr);
 	const auto origin = io->Origin();
 	const auto calls = in.Transfers().Calls;
+	const auto steps = (stop + 2999) / 3000;
 	ASSERT_TRUE(calls > 0);
-	ASSERT_TRUE(calls < stop / (32 * 1024));
+	// Half a window is one refill. The bound has to sit well above that, or a
+	// slow worker makes the count cross a tight limit. Lockstep would be one
+	// origin call per 3000-byte step.
+	ASSERT_TRUE(calls * 4 < steps);
 	const std::size_t back = 4 * 1024;
+	auto hit_back = io->HitBack();
+	auto miss = io->Miss();
 	if (SeekExpectTell(in, stop - back) != 0)
 		return 1;
 	if (ReadExpect(in, stop - back, back) != 0)
 		return 1;
-	ASSERT_EQUAL(origin, io->Origin());
-	ASSERT_EQUAL(calls, in.Transfers().Calls);
-	// 1 MiB cap keeps up to 1 MiB behind Tell, not one percent (~10 KiB).
+	ASSERT_EQUAL(hit_back + StormByte::ByteSize{back}, io->HitBack());
+	ASSERT_EQUAL(miss, io->Miss());
+	// Lookback stays large enough for a packet. The worker may refill forward
+	// after Read returns, so Origin is not frozen.
 	const std::size_t packet = 64 * 1024;
+	hit_back = io->HitBack();
+	miss = io->Miss();
 	if (SeekExpectTell(in, stop - packet) != 0)
 		return 1;
 	if (ReadExpect(in, stop - packet, packet) != 0)
 		return 1;
-	ASSERT_EQUAL(origin, io->Origin());
-	ASSERT_EQUAL(calls, in.Transfers().Calls);
-	// Past both the lookback and a full 1 MiB cap is a miss.
+	ASSERT_EQUAL(hit_back + StormByte::ByteSize{packet}, io->HitBack());
+	ASSERT_EQUAL(miss, io->Miss());
+	// Past both the lookback and the live window is a miss.
 	if (SeekExpectTell(in, stop - 1024 * 1024 - 128 * 1024) != 0)
 		return 1;
 	if (ReadExpect(in, stop - 1024 * 1024 - 128 * 1024, 4096) != 0)
