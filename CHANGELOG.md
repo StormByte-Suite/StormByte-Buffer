@@ -19,7 +19,9 @@ If you landed here from a release link and have not read the tree:
 - License: GNU Lesser General Public License version 3 or later, [LICENSE](https://github.com/StormByte-Suite/StormByte-Buffer/blob/master/LICENSE)
 
 ## [Unreleased]
-[Unreleased]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.1...HEAD
+[Unreleased]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.2...HEAD
+
+[4.0.2] - 2026-12-30
 
 ### Fixed
 
@@ -32,6 +34,8 @@ If you landed here from a release link and have not read the tree:
   request at a time. A seek back inside the lookback stays a hit, and the
   tail already cached at a known end of file is left in place. No public
   symbol or type layout changed.
+
+[4.0.2]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.1...4.0.2
 
 ## [4.0.1] - 2026-12-27
 
