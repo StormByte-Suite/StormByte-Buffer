@@ -662,8 +662,12 @@ void BufferedReader::Worker() {
 				if (!m_open || m_origin_exhausted || m_state != StormByte::Buffer::IO::State::Idle)
 					break;
 				const StormByte::ByteSize covered = CoverageFrom(m_tell);
-				// Re-read: Tell moves while this pull is in flight.
-				const StormByte::ByteSize goal = m_prefetch_target;
+				// Grown ahead can double up to MaxMemory. The bytes it may
+				// actually occupy stop where the lookback starts.
+				StormByte::ByteSize goal = m_prefetch_target;
+				const auto room = AheadTarget();
+				if (room > StormByte::ByteSize{0} && goal > room)
+					goal = room;
 				if (covered >= goal)
 					break;
 				pull_at = m_tell + covered;
@@ -1328,6 +1332,8 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 			const auto ahead = AheadTarget();
 			if (ahead > goal)
 				goal = ahead;
+			else if (goal > ahead && n <= ahead)
+				goal = ahead;
 			m_prefetch_target = goal;
 			m_prefetch_run = true;
 			m_cancel_prefetch.store(false);
@@ -1474,7 +1480,7 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 			if (DeviceSynced())
 				m_hold_prefetch = false;
 			CollectGarbage();
-			m_prefetch_target = m_grown_ahead;
+			m_prefetch_target = AheadTarget();
 			m_delivered = m_delivered + take;
 			m_hit_ahead = m_hit_ahead + hit_ahead;
 			m_hit_back = m_hit_back + hit_back;

@@ -30,11 +30,11 @@ If you landed here from a release link and have not read the tree:
   lookback of 64 KiB up to 1 MiB (it leaves the configured `ReadAhead` and
   at least one `ReadChunk`, and there is none when `MaxMemory` is 64 KiB or
   less) once the bytes still ahead fall to half the live window. The worker
-  then fills that window again instead of stopping because the cap is full,
-  so the rest of the file is not read from disk one consumer request at a
-  time. A seek back inside the lookback stays a hit, and the tail already
-  cached at a known end of file is left in place. No public symbol or type
-  layout changed.
+  fills that window again instead of stopping because the cap is full, and
+  it does not follow a grown target into the lookback, so the rest of the
+  file is not read from disk one consumer request at a time. A seek back
+  inside the lookback stays a hit, and the tail already cached at a known
+  end of file is left in place. No public symbol or type layout changed.
 - `BufferedReader` keeps one earlier cache island across a far seek when
   `MaxMemory` still has room after the lookback and the live read-ahead
   window. The island is the bytes nearest the cursor that was left, so a
