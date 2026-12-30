@@ -536,11 +536,26 @@ StormByte::ByteSize BufferedWriter::PageCap() const noexcept {
 }
 
 Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const bool protect_cursor,
-		const bool retain) {
+		const bool retain, const bool protect_previous) {
 	if (m_max_memory == StormByte::ByteSize{0} || m_pages.empty())
 		return { Status::Ok, 0 };
 
 	const StormByte::ByteSize keep = RetentionStart();
+	auto previous = m_pages.end();
+	if (protect_previous) {
+		auto cursor = m_pages.end();
+		for (auto it = m_pages.begin(); it != m_pages.end(); ++it) {
+			const StormByte::ByteSize tail = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
+			if (it->second.offset <= m_tell && m_tell <= tail) {
+				cursor = it;
+				break;
+			}
+			if (tail <= m_tell)
+				previous = it;
+		}
+		if (cursor != m_pages.end())
+			previous = cursor == m_pages.begin() ? m_pages.end() : std::prev(cursor);
+	}
 	const auto covers = [](const Page& page, const StormByte::ByteSize point) {
 		const StormByte::ByteSize end = page.offset + StormByte::ByteSize{page.bytes.size()};
 		return page.offset <= point && point < end;
@@ -557,6 +572,8 @@ Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const b
 		for (auto it = m_pages.begin(); it != m_pages.end(); ++it) {
 			const StormByte::ByteSize end = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
 			if (retain && only_flushable && end > keep)
+				continue;
+			if (protect_previous && it == previous)
 				continue;
 			if (protect_cursor) {
 				const StormByte::ByteSize tail = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
@@ -577,7 +594,7 @@ Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const b
 
 	auto victim = pick(true);
 	if (victim == m_pages.end()) {
-		if (protect_cursor || PageDirty() < m_max_memory)
+		if (protect_cursor || protect_previous || PageDirty() < m_max_memory)
 			return { Status::Ok, 0 };
 		victim = pick(false);
 		if (victim == m_pages.end())
@@ -591,17 +608,24 @@ Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const b
 }
 
 Result BufferedWriter::DrainPressure(StormByte::Safe::UniqueLock& lock) {
-	// Empty the cache. Keeping the live page, or the write lookback, leaves
-	// tens of megabytes that an append-only encode will not reread, so the
-	// ceiling is full again at once and the disk trickles at the encoder rate.
+	// Keep the cursor page and the one before it. A muxer seeks back a few
+	// bytes to patch a length or a timestamp, and that must hit. The write
+	// lookback is not kept: it pinned the whole budget and the disk trickled.
 	while (PageDirty() > StormByte::ByteSize{0}) {
 		const auto before = PageDirty();
-		Result drained = CollectGarbage(lock, true, false);
+		Result drained = CollectGarbage(lock, true, false, true);
 		if (drained.status != Status::Ok)
 			return drained;
 		if (PageDirty() < before)
 			continue;
-		drained = CollectGarbage(lock, false, false);
+		if (PageDirty() < m_max_memory)
+			break;
+		drained = CollectGarbage(lock, true, false, false);
+		if (drained.status != Status::Ok)
+			return drained;
+		if (PageDirty() < before)
+			continue;
+		drained = CollectGarbage(lock, false, false, false);
 		if (drained.status != Status::Ok)
 			return drained;
 		if (PageDirty() >= before)

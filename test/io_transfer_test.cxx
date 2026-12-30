@@ -424,7 +424,12 @@ int test_islands_keep_their_offsets() {
 	const auto pushes = writer.TransfersMade();
 	ASSERT_TRUE(!pushes.empty());
 	ASSERT_EQUAL(static_cast<std::size_t>(10), pushes.front().m_offset);
-	ASSERT_EQUAL(ByteSize{0}, writer.Dirty());
+	bool far = false;
+	for (const auto& push : pushes)
+		far = far || push.m_offset == 1000;
+	ASSERT_TRUE(far);
+	ASSERT_TRUE(writer.Dirty() > ByteSize{0});
+	ASSERT_TRUE(writer.Dirty() < ByteSize{64});
 	ASSERT_EQUAL(Status::Ok, writer.Flush().status);
 	const auto contents = writer.Contents();
 	ASSERT_EQUAL(static_cast<std::size_t>(1008), contents.size());
@@ -468,8 +473,9 @@ int test_seek_islands_match_bit_for_bit() {
 	ASSERT_TRUE(put(100, 16, 1));
 	ASSERT_EQUAL(static_cast<std::size_t>(0), writer.Transfers().Calls);
 	ASSERT_TRUE(put(10, 20, 2));
-	// Pressure wrote the whole cache. Tell stayed logical.
-	ASSERT_EQUAL(ByteSize{0}, writer.Dirty());
+	// Pressure kept the cursor page and the one before it. Tell stayed logical.
+	ASSERT_TRUE(writer.Dirty() > ByteSize{0});
+	ASSERT_TRUE(writer.Dirty() < ByteSize{24});
 	ASSERT_TRUE(writer.Transfers().Bytes > ByteSize{0});
 	ASSERT_EQUAL(ByteSize{30}, writer.Tell());
 

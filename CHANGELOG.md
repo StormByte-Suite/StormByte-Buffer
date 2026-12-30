@@ -48,16 +48,18 @@ If you landed here from a release link and have not read the tree:
   more than 32 MiB (the whole budget when that eighth is zero). A gap is
   another island and is never filled. The origin stays idle until a write
   does not fit. Pressure then blocks the caller and writes every dirty
-  page in that call, including the one that holds the cursor. The cache
-  then fills from empty. Keeping that page left tens of megabytes an
-  append-only writer does not reread, so the ceiling was full again at
-  once and the disk trickled at the producer rate. The group continues the device cursor
+  page except the one that holds the cursor and the page immediately
+  before it. A short backward seek, such as a muxer patching a length or
+  a timestamp, still hits. The write lookback is not kept across that
+  burst. Keeping it left the budget full and the disk trickled at the
+  producer rate. Those two pages are written only when they alone still
+  fill the budget. The group continues the device cursor
   when it can; otherwise it is the largest island at or after that cursor.
   `WriteThreshold` may release one finished group that does not contain
   the cursor, and does nothing until such a group exists. `Flush` and
   `Close` still materialise every island in offset order. When
   `WriteChunk` and `BackPressure` are both set, that lookback stays
-  resident unless the budget is still full. Unlimited `WriteTransfer` is
+  resident until the budget is full. Unlimited `WriteTransfer` is
   no longer treated as a 64 KiB page or push. `Flush` and `Close`
   still write every island before they return, and neither a pressure
   flush nor `Flush` moves `Tell`. A regression test seeks, overlaps

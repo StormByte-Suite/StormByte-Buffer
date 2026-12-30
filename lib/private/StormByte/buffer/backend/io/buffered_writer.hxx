@@ -520,8 +520,8 @@ namespace StormByte {
 						 * @c WriteTransfer caps a page when it is set. Unlimited transfer
 						 * uses one eighth of @c MaxMemory, at most 32 MiB, or the whole budget
 						 * when that eighth is zero. A large budget is therefore many
-						 * groups. Pressure writes every dirty page, including the live one,
-						 * so the cache fills from empty.
+						 * groups. Pressure writes every group except the page that holds
+						 * @c Tell and the page immediately before it.
 						 */
 						StormByte::ByteSize PageCap() const noexcept;
 
@@ -530,29 +530,33 @@ namespace StormByte {
 						 * @param lock Coordinator lock held by the caller. Released during origin I/O.
 						 * @param protect_cursor When true, the page that contains or ends at
 						 *        @c Tell stays resident.
+						 * @param retain When true, pages inside the write lookback stay resident
+						 *        unless nothing else can be released.
+						 * @param protect_previous When true, the page immediately before the
+						 *        cursor page stays resident as well. A short backward seek
+						 *        then still hits the map.
 						 * @return Ok, Error or Failed.
 						 *
 						 * Prefers the island that continues the device cursor, then the
 						 * largest island at or after that cursor, then a backward island.
-						 * A group is one contiguous page: a gap is never filled. Pages
-						 * inside the lookback stay resident unless the budget is still
-						 * full. One call releases one group and returns. Internal. Does not
-						 * count toward MeanRate. Pressure uses @ref DrainPressure, which
-						 * repeats this until the finished groups are gone.
+						 * A group is one contiguous page: a gap is never filled. One call
+						 * releases one group and returns. Internal. Does not count toward
+						 * MeanRate. Pressure uses @ref DrainPressure.
 						 */
 						StormByte::Buffer::IO::Result CollectGarbage(StormByte::Safe::UniqueLock& lock,
-							bool protect_cursor, bool retain = true);
+							bool protect_cursor, bool retain = true, bool protect_previous = false);
 
 						/**
-						 * @brief Write every finished group once the budget is full.
+						 * @brief Write every page the live tail does not need, once the budget is full.
 						 * @param lock Coordinator lock held by the caller. Released during origin I/O.
 						 * @return Ok, Error or Failed.
 						 *
-						 * The page that contains @c Tell stays, so the cache can fill again
-						 * before the next burst, unless that page is all that is left:
-						 * pressure then writes it too. A leftover of tens of megabytes
-						 * would fill the ceiling again at once. One call does not return
-						 * between groups.
+						 * The page that contains @c Tell and the page before it stay, so a
+						 * short backward seek still hits. The write lookback is not kept:
+						 * it was the whole budget and the disk then trickled. Those two
+						 * pages are written only when they alone still fill the budget,
+						 * so the caller can store the waiting bytes. One call does not
+						 * return between groups.
 						 */
 						StormByte::Buffer::IO::Result DrainPressure(StormByte::Safe::UniqueLock& lock);
 

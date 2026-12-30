@@ -148,21 +148,22 @@ namespace StormByte {
 			 * fits.
 			 *
 			 * GC runs only when a write no longer fits, and then it blocks.
-			 * It writes every dirty page in that call, including the one that
-			 * holds @ref Tell, and then accepts the waiting bytes. The cache
-			 * fills from empty before the next burst. Leaving the live page
-			 * would keep tens of megabytes that an append-only writer does not
-			 * reread, so the ceiling would be full again at once and the disk
-			 * would trickle at the producer rate. A group continues the device cursor when
+			 * It writes every dirty page except the one that holds @ref Tell
+			 * and the page immediately before it, then accepts the waiting
+			 * bytes. A short backward seek, such as a muxer patching a length
+			 * or a timestamp, still hits. The write lookback is not kept
+			 * across that burst: keeping it left the budget full and the disk
+			 * trickled at the producer rate. Those two pages are written only
+			 * when they alone still fill the budget. A group continues the device cursor when
 			 * that island is dirty; otherwise it is the largest island at
-			 * or after the cursor. The burst writes a seek island too.
-			 * Gaps are not
+			 * or after the cursor. A finished seek island is part of the same
+			 * burst. Gaps are not
 			 * written. @ref WriteThreshold may release one finished group
 			 * that does not contain @ref Tell, and does nothing until such
 			 * a group exists. When @ref WriteChunk and @ref BackPressure
 			 * are both set, pages inside that many bytes behind @ref Tell
-			 * and behind the high-water stay resident until the budget is
-			 * full. Pressure then writes them with the rest. A backward
+			 * stay resident until the budget is full. Pressure then keeps
+			 * only the cursor page and the one before it. A backward
 			 * seek inside that distance therefore still hits the map while
 			 * the budget is not full. @ref Flush and
 			 * @ref Close still materialise every island, in offset order.
