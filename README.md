@@ -444,7 +444,7 @@ No device profiles or new detection are involved.
 | `WriteTransfer` | Unlimited / unlimited | Maximum `OriginPush` request in direct, ring, page, eviction, Flush and Close paths. Short writes are retried using requests no larger than this maximum. |
 | `WriteChunk` | Existing defaults / disables ring | Legacy ring unit and drain trigger, **not** a universal transfer maximum. |
 | `BackPressure` | Existing defaults / disables ring | Logical ring admission capacity is `WriteChunk * BackPressure`, checked for overflow. |
-| `WriteThreshold` | 0 / memory-pressure drains only | Page high watermark, clamped to `MaxMemory`. At or above it, one finished group that does not contain the cursor may be released. It does not drain to half and it does not flush the live tail. |
+| `WriteThreshold` | 0 / memory-pressure drains only | Page high watermark, clamped to `MaxMemory`. At or above it, one finished group that does not contain the cursor may be released. It does not drain the cache and it does not flush the live tail. Pressure, not this knob, writes the finished groups together. |
 | `MaxMemory` | Existing defaults / no page cache | Payload-byte budget of reader pages or writer dirty pages, not an RSS limit. Pages take priority over the ring. |
 | `MaxWait` | 0 ms / unlimited | Wait limit; negative or overflowing durations are rejected by configuration. A blocking origin hook must implement its own timeout/cancellation. |
 
@@ -453,10 +453,12 @@ knob is set. Unlimited `WriteTransfer` grows a page to one eighth of
 `MaxMemory` but never more than 32 MiB (the whole budget when that
 eighth is zero), not to 64 KiB and not to the entire budget. A gap starts another island and is never filled
 with bytes the caller did not write. Pressure blocks in the **calling
-thread** and flushes one group, then stores the waiting bytes before
-flushing again. The group continues the device cursor when it can;
-otherwise it is the largest island at or after that cursor, so a small
-seek island stays cached. The state mutex is released during origin I/O.
+thread** and flushes every finished group, then stores the waiting bytes.
+The page that holds the cursor stays, so the cache fills again before the
+next burst; that page is written only when it alone fills the budget. The
+group continues the device cursor when it can;
+otherwise it is the largest island at or after that cursor. A finished
+seek island is part of the same burst once the budget is full. The state mutex is released during origin I/O.
 Only the legacy ring uses a background writer. A request larger than the
 page budget is processed incrementally; it never waits for the entire
 request to fit. `WriteThreshold` can release one finished group early and

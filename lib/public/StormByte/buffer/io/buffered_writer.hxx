@@ -148,12 +148,14 @@ namespace StormByte {
 			 * fits.
 			 *
 			 * GC runs only when a write no longer fits, and then it blocks.
-			 * It flushes one contiguous group and accepts the waiting bytes
-			 * before flushing anything else, so a slow origin is not handed
-			 * the whole budget. A group continues the device cursor when
+			 * It flushes every finished group in that call and then accepts
+			 * the waiting bytes, so the cache fills again before the next
+			 * burst. The page that contains @ref Tell stays unless it alone
+			 * fills the budget. A group continues the device cursor when
 			 * that island is dirty; otherwise it is the largest island at
 			 * or after the cursor. A small island behind a seek stays
-			 * cached while the sequential run is streamed. Gaps are not
+			 * cached while the sequential run is streamed, until the burst
+			 * that the full budget requires. Gaps are not
 			 * written. @ref WriteThreshold may release one finished group
 			 * that does not contain @ref Tell, and does nothing until such
 			 * a group exists. When @ref WriteChunk and @ref BackPressure

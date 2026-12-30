@@ -589,6 +589,26 @@ Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const b
 	return MaterializeFrom(lock, victim);
 }
 
+Result BufferedWriter::DrainPressure(StormByte::Safe::UniqueLock& lock) {
+	// A full cache writes its finished groups in one burst. The live page stays,
+	// and the following bytes fill the buffer again instead of trickling to disk.
+	while (m_max_memory > StormByte::ByteSize{0} && PageDirty() >= m_max_memory) {
+		const auto before = PageDirty();
+		Result drained = CollectGarbage(lock, true);
+		if (drained.status != Status::Ok)
+			return drained;
+		if (PageDirty() < before)
+			continue;
+		drained = CollectGarbage(lock, false);
+		if (drained.status != Status::Ok)
+			return drained;
+		if (PageDirty() >= before)
+			return { Status::Ok, 0 };
+		break;
+	}
+	return { Status::Ok, 0 };
+}
+
 Result BufferedWriter::MaterializeAll() {
 	StormByte::Safe::UniqueLock lock(m_mutex);
 	if (m_failed)
@@ -834,7 +854,7 @@ Result BufferedWriter::WriteSpan(const std::span<const std::byte> src) {
 			}
 			if (room == StormByte::ByteSize{0}) {
 				NoteWait(std::chrono::steady_clock::now() - started);
-				const Result drained = CollectGarbage(lock, false);
+				const Result drained = DrainPressure(lock);
 				if (drained.status != Status::Ok)
 					return {drained.status, StormByte::ByteSize{done}};
 				continue;
