@@ -535,7 +535,8 @@ StormByte::ByteSize BufferedWriter::PageCap() const noexcept {
 	return group;
 }
 
-Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const bool protect_cursor) {
+Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const bool protect_cursor,
+		const bool retain) {
 	if (m_max_memory == StormByte::ByteSize{0} || m_pages.empty())
 		return { Status::Ok, 0 };
 
@@ -555,7 +556,7 @@ Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const b
 		auto backward = m_pages.end();
 		for (auto it = m_pages.begin(); it != m_pages.end(); ++it) {
 			const StormByte::ByteSize end = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
-			if (only_flushable && end > keep)
+			if (retain && only_flushable && end > keep)
 				continue;
 			if (protect_cursor) {
 				const StormByte::ByteSize tail = it->second.offset + StormByte::ByteSize{it->second.bytes.size()};
@@ -590,21 +591,21 @@ Result BufferedWriter::CollectGarbage(StormByte::Safe::UniqueLock& lock, const b
 }
 
 Result BufferedWriter::DrainPressure(StormByte::Safe::UniqueLock& lock) {
-	// A full cache writes its finished groups in one burst. The live page stays,
-	// and the following bytes fill the buffer again instead of trickling to disk.
-	while (m_max_memory > StormByte::ByteSize{0} && PageDirty() >= m_max_memory) {
+	// Empty the cache. Keeping the live page, or the write lookback, leaves
+	// tens of megabytes that an append-only encode will not reread, so the
+	// ceiling is full again at once and the disk trickles at the encoder rate.
+	while (PageDirty() > StormByte::ByteSize{0}) {
 		const auto before = PageDirty();
-		Result drained = CollectGarbage(lock, true);
+		Result drained = CollectGarbage(lock, true, false);
 		if (drained.status != Status::Ok)
 			return drained;
 		if (PageDirty() < before)
 			continue;
-		drained = CollectGarbage(lock, false);
+		drained = CollectGarbage(lock, false, false);
 		if (drained.status != Status::Ok)
 			return drained;
 		if (PageDirty() >= before)
 			return { Status::Ok, 0 };
-		break;
 	}
 	return { Status::Ok, 0 };
 }

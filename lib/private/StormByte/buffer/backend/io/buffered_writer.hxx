@@ -520,8 +520,8 @@ namespace StormByte {
 						 * @c WriteTransfer caps a page when it is set. Unlimited transfer
 						 * uses one eighth of @c MaxMemory, at most 32 MiB, or the whole budget
 						 * when that eighth is zero. A large budget is therefore many
-						 * groups. Pressure writes the finished ones together and leaves
-						 * the live page.
+						 * groups. Pressure writes every dirty page, including the live one,
+						 * so the cache fills from empty.
 						 */
 						StormByte::ByteSize PageCap() const noexcept;
 
@@ -541,7 +541,7 @@ namespace StormByte {
 						 * repeats this until the finished groups are gone.
 						 */
 						StormByte::Buffer::IO::Result CollectGarbage(StormByte::Safe::UniqueLock& lock,
-							bool protect_cursor);
+							bool protect_cursor, bool retain = true);
 
 						/**
 						 * @brief Write every finished group once the budget is full.
@@ -549,8 +549,10 @@ namespace StormByte {
 						 * @return Ok, Error or Failed.
 						 *
 						 * The page that contains @c Tell stays, so the cache can fill again
-						 * before the next burst. That page is written only when it alone
-						 * still fills the budget. One call does not return between groups.
+						 * before the next burst, unless that page is all that is left:
+						 * pressure then writes it too. A leftover of tens of megabytes
+						 * would fill the ceiling again at once. One call does not return
+						 * between groups.
 						 */
 						StormByte::Buffer::IO::Result DrainPressure(StormByte::Safe::UniqueLock& lock);
 

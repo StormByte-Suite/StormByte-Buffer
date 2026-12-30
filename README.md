@@ -453,9 +453,11 @@ knob is set. Unlimited `WriteTransfer` grows a page to one eighth of
 `MaxMemory` but never more than 32 MiB (the whole budget when that
 eighth is zero), not to 64 KiB and not to the entire budget. A gap starts another island and is never filled
 with bytes the caller did not write. Pressure blocks in the **calling
-thread** and flushes every finished group, then stores the waiting bytes.
-The page that holds the cursor stays, so the cache fills again before the
-next burst; that page is written only when it alone fills the budget. The
+thread** and writes every dirty page, including the one that holds the
+cursor, then stores the waiting bytes. The cache fills from empty before
+the next burst. Keeping that page would leave tens of megabytes an
+append-only writer does not reread, so the ceiling would fill again at
+once and the disk would trickle at the producer rate. The
 group continues the device cursor when it can;
 otherwise it is the largest island at or after that cursor. A finished
 seek island is part of the same burst once the budget is full. The state mutex is released during origin I/O.

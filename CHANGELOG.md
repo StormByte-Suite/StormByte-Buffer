@@ -47,10 +47,11 @@ If you landed here from a release link and have not read the tree:
   or, when transfer is unlimited, by one eighth of `MaxMemory` and never
   more than 32 MiB (the whole budget when that eighth is zero). A gap is
   another island and is never filled. The origin stays idle until a write
-  does not fit. Pressure then blocks the caller and writes every finished
-  group in that call. The page that holds the cursor stays, so later bytes
-  fill the cache again before the next burst. That page is written only
-  when it alone fills the budget. The group continues the device cursor
+  does not fit. Pressure then blocks the caller and writes every dirty
+  page in that call, including the one that holds the cursor. The cache
+  then fills from empty. Keeping that page left tens of megabytes an
+  append-only writer does not reread, so the ceiling was full again at
+  once and the disk trickled at the producer rate. The group continues the device cursor
   when it can; otherwise it is the largest island at or after that cursor.
   `WriteThreshold` may release one finished group that does not contain
   the cursor, and does nothing until such a group exists. `Flush` and
