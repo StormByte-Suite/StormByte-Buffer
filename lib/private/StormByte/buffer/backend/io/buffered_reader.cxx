@@ -347,6 +347,7 @@ Result BufferedReader::Seek(const std::ptrdiff_t offset, const Position mode) co
 		return { Status::Failed, 0 };
 
 	CloseSeekEpoch();
+	RememberIsland();
 	m_tell = target;
 	m_origin_exhausted = false;
 	++m_seek_logical;
@@ -719,6 +720,7 @@ void BufferedReader::Worker() {
 
 void BufferedReader::DropCache() const {
 	m_spans.clear();
+	m_kept_valid = false;
 }
 
 StormByte::ByteSize BufferedReader::CachedBytes() const noexcept {
@@ -874,6 +876,98 @@ StormByte::ByteSize BufferedReader::Lookback() const noexcept {
 	return room < Maximum ? room : Maximum;
 }
 
+void BufferedReader::RememberIsland() const noexcept {
+	auto it = FindSpan(m_tell);
+	if (it == m_spans.end()) {
+		for (auto candidate = m_spans.begin(); candidate != m_spans.end(); ++candidate)
+			if (SpanEnd(candidate->first, candidate->second) == m_tell)
+				it = candidate;
+	}
+	if (it == m_spans.end())
+		return;
+	m_kept_at = m_tell;
+	m_kept_valid = true;
+}
+
+StormByte::ByteSize BufferedReader::IslandRoom() const noexcept {
+	if (m_max_memory == StormByte::ByteSize{0})
+		return StormByte::ByteSize{0};
+	const auto back = Lookback();
+	if (back >= m_max_memory)
+		return StormByte::ByteSize{0};
+	const auto ahead = AheadTarget();
+	if (ahead > m_max_memory - back)
+		return StormByte::ByteSize{0};
+	return m_max_memory - back - ahead;
+}
+
+bool BufferedReader::KeptSpan(const StormByte::ByteSize start, const StormByte::ByteSize end) const noexcept {
+	if (!m_kept_valid || start >= end)
+		return false;
+	return (m_kept_at >= start && m_kept_at < end) || end == m_kept_at;
+}
+
+void BufferedReader::ReleaseHistory(const StormByte::ByteSize history) const {
+	if (history == StormByte::ByteSize{0})
+		return;
+	const auto before = CachedBytes();
+	const auto room = IslandRoom();
+	StormByte::ByteSize kept_start{0};
+	StormByte::ByteSize kept_end{0};
+	bool spare = false;
+	if (m_kept_valid && room > StormByte::ByteSize{0}) {
+		auto it = FindSpan(m_kept_at);
+		if (it == m_spans.end()) {
+			for (auto candidate = m_spans.begin(); candidate != m_spans.end(); ++candidate)
+				if (SpanEnd(candidate->first, candidate->second) == m_kept_at)
+					it = candidate;
+		}
+		if (it != m_spans.end()) {
+			const auto start = it->first;
+			const auto end = SpanEnd(start, it->second);
+			const bool live = (m_tell >= start && m_tell < end) || end == m_tell;
+			if (!live && KeptSpan(start, end)) {
+				// Prefer the bytes a backward seek rereads, then whatever was
+				// already prefetched past the cursor we left.
+				const auto near = m_kept_at < end ? m_kept_at : end;
+				auto keep_to = near < start ? start : near;
+				auto keep_from = start;
+				if (keep_to > start) {
+					const auto behind = keep_to - start;
+					if (behind > room)
+						keep_from = keep_to - room;
+				}
+				const auto kept = keep_to > keep_from ? keep_to - keep_from : StormByte::ByteSize{0};
+				auto leftover = room > kept ? room - kept : StormByte::ByteSize{0};
+				if (end > keep_to && leftover > StormByte::ByteSize{0}) {
+					const auto extra = end - keep_to;
+					if (extra < leftover)
+						leftover = extra;
+					keep_to = keep_to + leftover;
+				}
+				if (keep_from > start)
+					EraseRange(start, keep_from);
+				if (keep_to < end)
+					EraseRange(keep_to, end);
+				kept_start = keep_from;
+				kept_end = keep_to;
+				spare = kept_end > kept_start;
+			}
+		}
+	}
+	if (!spare)
+		EraseRange(StormByte::ByteSize{0}, history);
+	else {
+		const auto left = kept_start < history ? kept_start : history;
+		if (left > StormByte::ByteSize{0})
+			EraseRange(StormByte::ByteSize{0}, left);
+		if (kept_end < history)
+			EraseRange(kept_end, history);
+	}
+	if (CachedBytes() < before)
+		++m_evicted;
+}
+
 StormByte::ByteSize BufferedReader::AheadTarget() const noexcept {
 	auto goal = m_grown_ahead;
 	if (m_max_memory == StormByte::ByteSize{0})
@@ -904,30 +998,32 @@ void BufferedReader::EvictForPrefetch(const StormByte::ByteSize need) const {
 
 	const auto back = Lookback();
 	const auto history = m_tell > back ? m_tell - back : StormByte::ByteSize{0};
-	if (history > StormByte::ByteSize{0}) {
-		const auto before = CachedBytes();
-		EraseRange(StormByte::ByteSize{0}, history);
-		if (CachedBytes() < before)
-			++m_evicted;
-	}
+	ReleaseHistory(history);
 
 	while (CachedBytes() + need > m_max_memory && !m_spans.empty()) {
 		const auto pull_at = m_tell + CoverageFrom(m_tell);
 		auto victim = m_spans.end();
 		StormByte::ByteSize farthest{0};
-		for (auto it = m_spans.begin(); it != m_spans.end(); ++it) {
-			const auto end = SpanEnd(it->first, it->second);
-			const bool live = (m_tell >= it->first && m_tell < end) || end == m_tell
-				|| (pull_at >= it->first && pull_at < end);
-			if (live)
-				continue;
-			const auto distance = DistanceToTell(it->first, it->second, m_tell);
-			if (victim == m_spans.end() || distance > farthest) {
-				victim = it;
-				farthest = distance;
+		// The earlier island goes only when nothing else can make the pull fit.
+		for (int pass = 0; pass < 2 && victim == m_spans.end(); ++pass) {
+			for (auto it = m_spans.begin(); it != m_spans.end(); ++it) {
+				const auto end = SpanEnd(it->first, it->second);
+				const bool live = (m_tell >= it->first && m_tell < end) || end == m_tell
+					|| (pull_at >= it->first && pull_at < end);
+				if (live)
+					continue;
+				if (pass == 0 && KeptSpan(it->first, end))
+					continue;
+				const auto distance = DistanceToTell(it->first, it->second, m_tell);
+				if (victim == m_spans.end() || distance > farthest) {
+					victim = it;
+					farthest = distance;
+				}
 			}
 		}
 		if (victim != m_spans.end()) {
+			if (KeptSpan(victim->first, SpanEnd(victim->first, victim->second)))
+				m_kept_valid = false;
 			m_spans.erase(victim);
 			++m_evicted;
 			continue;
@@ -965,17 +1061,23 @@ void BufferedReader::CollectGarbage() const {
 	while (CachedBytes() > m_max_memory && !m_spans.empty()) {
 		auto victim = m_spans.end();
 		StormByte::ByteSize farthest{0};
-		for (auto it = m_spans.begin(); it != m_spans.end(); ++it) {
-			const StormByte::ByteSize distance = DistanceToTell(it->first, it->second, m_tell);
-			if (distance == StormByte::ByteSize{0})
-				continue;
-			if (victim == m_spans.end() || distance > farthest) {
-				victim = it;
-				farthest = distance;
+		for (int pass = 0; pass < 2 && victim == m_spans.end(); ++pass) {
+			for (auto it = m_spans.begin(); it != m_spans.end(); ++it) {
+				const StormByte::ByteSize distance = DistanceToTell(it->first, it->second, m_tell);
+				if (distance == StormByte::ByteSize{0})
+					continue;
+				if (pass == 0 && KeptSpan(it->first, SpanEnd(it->first, it->second)))
+					continue;
+				if (victim == m_spans.end() || distance > farthest) {
+					victim = it;
+					farthest = distance;
+				}
 			}
 		}
 
 		if (victim != m_spans.end()) {
+			if (KeptSpan(victim->first, SpanEnd(victim->first, victim->second)))
+				m_kept_valid = false;
 			m_spans.erase(victim);
 			++m_evicted;
 			continue;

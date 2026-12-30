@@ -496,6 +496,40 @@ namespace StormByte {
 						StormByte::ByteSize Lookback() const noexcept;
 
 						/**
+						 * @brief Remember the span under @ref Tell before a logical seek.
+						 *
+						 * A seek that does not sit on a span leaves the previous island.
+						 * Caller holds @c m_mutex.
+						 */
+						void RememberIsland() const noexcept;
+
+						/**
+						 * @brief Room for one earlier island after lookback and the live window.
+						 * @return Zero when those two already fill @ref MaxMemory.
+						 *
+						 * Caller holds @c m_mutex.
+						 */
+						StormByte::ByteSize IslandRoom() const noexcept;
+
+						/**
+						 * @brief Whether @p [start, end) is the island remembered by the last seek.
+						 * @param start Inclusive stream offset.
+						 * @param end Exclusive stream offset.
+						 * @return @c true when @c m_kept_at falls in that span.
+						 *
+						 * Caller holds @c m_mutex.
+						 */
+						bool KeptSpan(StormByte::ByteSize start, StormByte::ByteSize end) const noexcept;
+
+						/**
+						 * @brief Drop bytes before @p history, sparing one earlier island when it fits.
+						 * @param history Exclusive end of the range behind the lookback. Zero does nothing.
+						 *
+						 * The spared bytes are those nearest the cursor that was left. Caller holds @c m_mutex.
+						 */
+						void ReleaseHistory(StormByte::ByteSize history) const;
+
+						/**
 						 * @brief Coverage the worker should hold ahead of @ref Tell.
 						 * @return The live window, clamped so lookback and ahead fit in @ref MaxMemory.
 						 *
@@ -516,8 +550,10 @@ namespace StormByte {
 						 * @brief Drop history and distant islands until @p need more bytes fit.
 						 * @param need Bytes about to be pulled. Zero does nothing.
 						 *
-						 * Keeps @ref Lookback behind @ref Tell and does nothing once the
-						 * cached frontier is already at a known end of file. Caller holds @c m_mutex.
+						 * Keeps @ref Lookback behind @ref Tell and, when @ref IslandRoom is
+						 * not zero, the earlier island from the last seek. Does nothing
+						 * once the cached frontier is already at a known end of file.
+						 * Caller holds @c m_mutex.
 						 */
 						void EvictForPrefetch(StormByte::ByteSize need) const;
 
@@ -534,7 +570,8 @@ namespace StormByte {
 						 * @c 0 drops the whole map. A span that contains @ref Tell,
 						 * or that ends exactly on it, is trimmed last and keeps the
 						 * bytes nearest the cursor. History past @ref Lookback is released
-						 * by @ref EvictForPrefetch before a pull that would not fit.
+						 * by @ref EvictForPrefetch before a pull that would not fit,
+						 * except one earlier island when the cap still has room for it.
 						 */
 						void CollectGarbage() const;
 
@@ -641,6 +678,8 @@ namespace StormByte {
 						mutable bool m_failed {false};												///< Permanent failure.
 						mutable bool m_origin_exhausted {false};									///< Device end of file, distinct from public EoF.
 						mutable StormByte::ByteSize m_tell {0};										///< Logical cursor required by the AVIO contract.
+						mutable StormByte::ByteSize m_kept_at {0};									///< Cursor of the island left by the last Seek.
+						mutable bool m_kept_valid {false};											///< Whether @c m_kept_at names that island.
 						mutable StormByte::ByteSize m_max_tell {0};									///< High-water of consumed Tell.
 						mutable StormByte::ByteSize m_origin_pos {0};								///< Device cursor, not updated by Seek.
 						mutable bool m_origin_valid {false};										///< Whether @c m_origin_pos is known.

@@ -34,6 +34,12 @@ If you landed here from a release link and have not read the tree:
   the file is not read from disk one consumer request at a time. A seek back
   inside the lookback stays a hit, and the tail already cached at a known
   end of file is left in place. No public symbol or type layout changed.
+- `BufferedReader` keeps one earlier cache island across a far seek when
+  `MaxMemory` still has room after the lookback and the live read-ahead
+  window. The island is the bytes nearest the cursor that was left, so a
+  seek back into it stays a hit. It is dropped when the live window needs
+  the space. Sequential growth of `ReadAhead` toward `MaxMemory` is
+  unchanged. No public symbol or type layout changed.
 
 [4.0.2]: https://github.com/StormByte-Suite/StormByte-Buffer/compare/4.0.1...4.0.2
 

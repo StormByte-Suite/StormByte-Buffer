@@ -158,6 +158,9 @@ namespace StormByte {
 			 * cannot still be pulled. There is no lookback when
 			 * @ref MaxMemory is 64 KiB or less. A seek inside that lookback
 			 * is a hit. The tail already cached at a known end of file stays.
+			 * One earlier island, the bytes nearest the cursor of the last
+			 * far seek, is kept when lookback and the live window leave
+			 * room. The live window wins when they no longer fit.
 			 * @ref MaxMemory of 0 stores no cache. A non-seekable origin
 			 * keeps a single forward span.
 			 *

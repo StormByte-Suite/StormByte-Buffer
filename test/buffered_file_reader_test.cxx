@@ -702,6 +702,74 @@ int test_sequential_lookback_after_cap() {
 	RETURN_TEST(0);
 }
 
+int test_previous_island_survives_far_seek() {
+	const auto path = HexPath();
+	ASSERT_TRUE(WriteHexFile(path));
+	// Lookback takes 1 MiB. The floor is 64 KiB, so a 2 MiB cap still has
+	// room for the region just left behind.
+	constexpr std::size_t cap = 2 * 1024 * 1024;
+	constexpr std::size_t ahead = 64 * 1024;
+	BufferedFileReader in(Loc(path), P(ahead, cap));
+	ASSERT_TRUE(in.Open());
+	constexpr std::size_t first = 1024 * 1024;
+	std::size_t at = 0;
+	while (at < first) {
+		const std::size_t n = (first - at) < 4096 ? (first - at) : 4096;
+		if (ReadExpect(in, at, n) != 0)
+			return 1;
+		at += n;
+	}
+	const auto* io = IoTel(in);
+	ASSERT_TRUE(io != nullptr);
+	constexpr std::size_t far = 3 * 1024 * 1024;
+	if (SeekExpectTell(in, far) != 0)
+		return 1;
+	if (ReadExpect(in, far, ahead) != 0)
+		return 1;
+	const auto origin = io->Origin();
+	const auto calls = in.Transfers().Calls;
+	constexpr std::size_t back = 4 * 1024;
+	if (SeekExpectTell(in, first - back) != 0)
+		return 1;
+	if (ReadExpect(in, first - back, back) != 0)
+		return 1;
+	ASSERT_EQUAL(origin, io->Origin());
+	ASSERT_EQUAL(calls, in.Transfers().Calls);
+	RETURN_TEST(0);
+}
+
+int test_previous_island_dropped_when_cap_is_full() {
+	const auto path = HexPath();
+	ASSERT_TRUE(WriteHexFile(path));
+	// 1 MiB lookback plus the 64 KiB floor fills this cap. The island does not fit.
+	constexpr std::size_t ahead = 64 * 1024;
+	constexpr std::size_t cap = 1024 * 1024 + ahead;
+	BufferedFileReader in(Loc(path), P(ahead, cap));
+	ASSERT_TRUE(in.Open());
+	constexpr std::size_t first = 1024 * 1024;
+	std::size_t at = 0;
+	while (at < first) {
+		const std::size_t n = (first - at) < 4096 ? (first - at) : 4096;
+		if (ReadExpect(in, at, n) != 0)
+			return 1;
+		at += n;
+	}
+	const auto* io = IoTel(in);
+	ASSERT_TRUE(io != nullptr);
+	constexpr std::size_t far = 3 * 1024 * 1024;
+	if (SeekExpectTell(in, far) != 0)
+		return 1;
+	if (ReadExpect(in, far, ahead) != 0)
+		return 1;
+	const auto origin = io->Origin();
+	if (SeekExpectTell(in, first - 4096) != 0)
+		return 1;
+	if (ReadExpect(in, first - 4096, 4096) != 0)
+		return 1;
+	ASSERT_TRUE(io->Origin() > origin);
+	RETURN_TEST(0);
+}
+
 int test_sequential_contiguous_blocks_single_span() {
 	const auto path = HexPath();
 	ASSERT_TRUE(WriteHexFile(path));
@@ -1603,6 +1671,8 @@ int main() {
 	result += test_readahead_knobs();
 	result += test_sequential_capped_window_slides();
 	result += test_sequential_lookback_after_cap();
+	result += test_previous_island_survives_far_seek();
+	result += test_previous_island_dropped_when_cap_is_full();
 	result += test_sequential_contiguous_blocks_single_span();
 	result += test_sequential_overlapping_pulls_merge();
 	result += test_sequential_large_benchmark();
