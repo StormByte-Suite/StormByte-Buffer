@@ -1426,15 +1426,33 @@ Result BufferedReader::Serve(const StormByte::ByteSize n, FIFO& dest, const bool
 			if (CoverageFrom(pos) > StormByte::ByteSize{0})
 				continue;
 		}
+		// The caller only needs the hole in front of it. Asking the origin for
+		// that alone is one disk read per Read on a machine where the worker
+		// loses the race. Pull a chunk and leave the surplus in the cache.
+		const StormByte::ByteSize want = n - have;
+		StormByte::ByteSize ask = want;
+		{
+			StormByte::Safe::UniqueLock lock(m_mutex);
+			if (m_max_memory > StormByte::ByteSize{0} && m_read_chunk > ask)
+				ask = m_read_chunk;
+		}
 		FIFO piece;
-		const Result pulled = PullAt(pos, n - have, piece);
+		const Result pulled = PullAt(pos, ask, piece);
 		if (pulled.status == Status::Failed || pulled.status == Status::Error) {
 			StormByte::Safe::UniqueLock lock(m_mutex);
 			m_failed = true;
 			return { pulled.status, 0 };
 		}
-		miss_bytes = miss_bytes + pulled.count;
-		AppendFifo(assembled, piece);
+		const StormByte::ByteSize filled = piece.Available() < want ? piece.Available() : want;
+		miss_bytes = miss_bytes + filled;
+		if (piece.Available() > want) {
+			FIFO head;
+			if (!piece.Read(want, head))
+				return { Status::Failed, 0 };
+			AppendFifo(assembled, head);
+		}
+		else
+			AppendFifo(assembled, piece);
 		if (pulled.status == Status::TryAgain || (pulled.status == Status::Ok
 				&& pulled.count == StormByte::ByteSize{0})) {
 			StormByte::Safe::UniqueLock lock(m_mutex);

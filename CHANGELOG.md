@@ -35,6 +35,10 @@ If you landed here from a release link and have not read the tree:
   time. A seek back inside the lookback stays a hit, and the tail already
   cached at a known end of file is left in place. No public symbol or type
   layout changed.
+- A read that misses and has to pull for itself asks for a full `ReadChunk`
+  when `MaxMemory` can keep the surplus, not only the bytes the caller
+  asked for. The rest stays ahead of `Tell`. `MaxMemory` of 0 is unchanged.
+  No public symbol or type layout changed.
 - `BufferedReader` keeps one earlier cache island across a far seek when
   `MaxMemory` still has room after the lookback and the live read-ahead
   window. The island is the bytes nearest the cursor that was left, so a
